@@ -545,6 +545,8 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                 const char *ids[TR_TS_MAX_PEERS];
                 const char *names[TR_TS_MAX_PEERS];
                 const char *dns_list[TR_TS_MAX_PEERS];
+                const char *url_list[TR_TS_MAX_PEERS];
+                char urls[TR_TS_MAX_PEERS][320];
                 size_t cand_n = 0;
                 for (size_t i = 0; i < fresh_ts.peer_count && cand_n < TR_TS_MAX_PEERS; ++i) {
                     const tr_ts_peer_t *tp = &fresh_ts.peers[i];
@@ -555,6 +557,9 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                     ids[cand_n] = tp->id;
                     names[cand_n] = tp->hostname;
                     dns_list[cand_n] = tp->dns;
+                    tr_tailscale_peer_url(&fresh_ts, tp, TR_TS_DEFAULT_HTTPS_PORT,
+                                          urls[cand_n], sizeof(urls[cand_n]));
+                    url_list[cand_n] = urls[cand_n];
                     cand_n++;
                 }
                 if (cand_n > 0) {
@@ -562,7 +567,7 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                     if (probe_deadline > wake_deadline_ms - 2500) {
                         probe_deadline = wake_deadline_ms - 2500;
                     }
-                    online_n = tr_wol_probe_online_peers_deadline(ids, names, dns_list, cand_n,
+                    online_n = tr_wol_probe_online_peers_deadline(ids, names, dns_list, url_list, cand_n,
                                                                   probe_deadline,
                                                                   online_peers, TR_WOL_MAX_CACHED_PEERS);
                 }

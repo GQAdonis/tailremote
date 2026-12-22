@@ -60,6 +60,38 @@ static ssize_t recv_more(tailhttp_conn_t *conn, uint8_t *dst, size_t max_len) {
     return tailhttp_recv_interruptible(conn, dst, max_len, TAILHTTP_RECV_TIMEOUT_MS);
 }
 
+static bool parse_buffered_proxy_line(tailhttp_conn_t *conn, size_t newline) {
+    if (newline == 0 || conn->rx_buf[newline - 1] != '\r') return false;
+    char line[TAILHTTP_PROXY_LINE_MAX];
+    size_t len = newline - 1;
+    if (memchr(conn->rx_buf, '\0', len)) return false;
+    memcpy(line, conn->rx_buf, len);
+    line[len] = '\0';
+    conn->rx_pos = newline + 1;
+    return conn->srv->parse_proxy_line(line, conn->proxied_ip, sizeof(conn->proxied_ip)) &&
+           conn->proxied_ip[0] != '\0';
+}
+
+bool tailhttp_accept_proxy_line(tailhttp_conn_t *conn) {
+    const tailhttp_server_t *srv = conn->srv;
+    if (!srv->parse_proxy_line) return true;
+    if (!srv->is_proxy_trusted(conn->peer_ip, conn->peer_port, srv->port)) return false;
+
+    int64_t deadline_ms = monotonic_ms() + TAILHTTP_PROXY_TIMEOUT_MS;
+    for (;;) {
+        size_t scan = conn->rx_len < TAILHTTP_PROXY_LINE_MAX ? conn->rx_len : TAILHTTP_PROXY_LINE_MAX;
+        const uint8_t *newline = memchr(conn->rx_buf, '\n', scan);
+        if (newline) return parse_buffered_proxy_line(conn, (size_t)(newline - conn->rx_buf));
+        if (scan == TAILHTTP_PROXY_LINE_MAX) return false;
+        int64_t left_ms = deadline_ms - monotonic_ms();
+        if (left_ms <= 0) return false;
+        ssize_t n = tailhttp_recv_interruptible(conn, conn->rx_buf + conn->rx_len,
+                                                conn->rx_cap - conn->rx_len, (int)left_ms);
+        if (n <= 0) return false;
+        conn->rx_len += (size_t)n;
+    }
+}
+
 typedef enum {
     LINE_OK = 0,
     LINE_EOF = 1,
@@ -346,6 +378,7 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
     req->content_length = -1;
     snprintf(req->peer_ip, sizeof(req->peer_ip), "%s", conn->peer_ip);
     req->peer_port = conn->peer_port;
+    snprintf(req->proxied_ip, sizeof(req->proxied_ip), "%s", conn->proxied_ip);
 
     char line[4096];
     line_status_t rls = conn_fill_line(conn, line, sizeof(line));

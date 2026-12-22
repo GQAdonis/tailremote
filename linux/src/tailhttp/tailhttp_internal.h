@@ -9,6 +9,7 @@ struct tailhttp_conn {
     int fd;
     char peer_ip[64];
     uint16_t peer_port;
+    char proxied_ip[64];
     uint8_t *rx_buf;
     size_t rx_len;
     size_t rx_pos;
@@ -31,6 +32,8 @@ struct tailhttp_server {
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;
+    tailhttp_proxy_trusted_cb is_proxy_trusted;
+    tailhttp_proxy_line_cb parse_proxy_line;
     pthread_t accept_thread;
     bool started;
     atomic_bool running;

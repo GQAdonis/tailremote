@@ -281,6 +281,7 @@ void tr_panel_action_peer_click(tr_wl_panel_t *p, int idx) {
             snprintf(dst->id, sizeof(dst->id), "%s", op->id);
             snprintf(dst->name, sizeof(dst->name), "%s", op->hostname);
             snprintf(dst->dns, sizeof(dst->dns), "%s", op->dns);
+            snprintf(dst->url, sizeof(dst->url), "%s", op->url);
             dst->lan_count = op->wol_lan_count;
             memcpy(dst->lans, op->wol_lans, op->wol_lan_count * sizeof(op->wol_lans[0]));
             dst->available = true;

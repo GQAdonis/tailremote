@@ -27,6 +27,8 @@
 #define TAILHTTP_INITIAL_IDLE_MS   30000
 #define TAILHTTP_RECV_TIMEOUT_MS   30000
 #define TAILHTTP_POLL_SLICE_MS     100
+#define TAILHTTP_PROXY_LINE_MAX    107   /* Longest PROXY v1 line, CRLF included */
+#define TAILHTTP_PROXY_TIMEOUT_MS  5000  /* For the whole line, not for each read */
 
 typedef enum {
     PARSE_OK = 0,
@@ -37,5 +39,7 @@ typedef enum {
 
 
 ssize_t tailhttp_recv_interruptible(tailhttp_conn_t *conn, void *buf, size_t len, int timeout_ms);
+/* Apply the server's PROXY line rule to a new connection. Returns false to close it. */
+bool tailhttp_accept_proxy_line(tailhttp_conn_t *conn);
 void tailhttp_free_req(tailhttp_req_t *req);
 parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *req);

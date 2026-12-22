@@ -127,6 +127,7 @@ set(TR_LINUX_SOURCES
   src/util/tr_diag.c
   src/util/tr_hypr.c
   src/tr_settings.c
+  src/tr_tailnet_tenant.c
   src/tr_tailscale.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
@@ -134,6 +135,7 @@ set(TR_LINUX_SOURCES
   src/mdns/tr_mdns.c
   src/host/tr_host.c
   src/host/tr_host_http.c
+  src/host/tr_host_tenant.c
   src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
   src/host/tr_host_peers.c
@@ -306,6 +308,7 @@ if(BUILD_TESTING)
   add_executable(test_wol
     tests/test_wol.c
     ${TR_WOL_SOURCES}
+    src/tr_tailnet_tenant.c
     src/util/tr_curl.c
     src/tr_settings.c
     src/tr_json.c
@@ -418,6 +421,7 @@ if(BUILD_TESTING)
 
   add_executable(test_tailscale
     tests/test_tailscale.c
+    src/tr_tailnet_tenant.c
     src/tr_tailscale.c
     src/tr_json.c
     src/tr_proc.c
@@ -433,6 +437,25 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
   add_test(NAME test_tailscale COMMAND test_tailscale)
+
+  add_executable(test_tailnet_tenant
+    tests/test_tailnet_tenant.c
+    src/tr_tailnet_tenant.c
+    src/tr_tailscale.c
+    src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+  )
+  target_include_directories(test_tailnet_tenant PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_tailnet_tenant PRIVATE _GNU_SOURCE TR_TAILSCALE_TEST_HOOKS=1)
+  target_compile_options(test_tailnet_tenant PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_tailnet_tenant COMMAND test_tailnet_tenant)
 
   add_executable(test_serve_error_log
     tests/test_serve_error_log.c
@@ -531,6 +554,7 @@ if(BUILD_TESTING)
     src/mdns/tr_mdns.c
     ${TR_WOL_SOURCES}
     src/util/tr_curl.c
+    src/tr_tailnet_tenant.c
     src/tr_tailscale.c
     src/tr_settings.c
     src/tr_json.c

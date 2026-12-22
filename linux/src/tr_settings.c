@@ -187,7 +187,7 @@ bool tr_settings_write_atomic_0600(const char *path, const char *data, size_t le
 
 bool tr_settings_is_valid_direct_port(int port, uint16_t host_port) {
     if (port < 1024 || port > 65535) return false;
-    if (port == 7443 || port == 17581) return false;
+    if (port == 7443 || port == 17581 || port == 17582) return false;
     if (host_port != 0 && port == (int)host_port) return false;
     return true;
 }

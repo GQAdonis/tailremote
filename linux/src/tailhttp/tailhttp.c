@@ -61,7 +61,9 @@ static void *conn_worker(void *arg) {
     setsockopt(conn->fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
     int req_count = 0;
-    while (atomic_load_explicit(&srv->running, memory_order_relaxed)) {
+    conn->body_complete = true;
+    bool accepted = tailhttp_accept_proxy_line(conn);
+    while (accepted && atomic_load_explicit(&srv->running, memory_order_relaxed)) {
         if (conn->rx_pos >= conn->rx_len) {
             int idle_ms = (req_count == 0) ? TAILHTTP_INITIAL_IDLE_MS : TAILHTTP_KEEPALIVE_IDLE_MS;
             if (wait_for_request_bytes(conn, idle_ms) <= 0) {
@@ -215,6 +217,7 @@ static void *accept_loop(void *arg) {
 
 tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg) {
     if (!cfg || !cfg->on_request) return NULL;
+    if ((cfg->is_proxy_trusted == NULL) != (cfg->parse_proxy_line == NULL)) return NULL;
     tailhttp_server_t *srv = (tailhttp_server_t *)calloc(1, sizeof(*srv));
     if (!srv) return NULL;
     snprintf(srv->bind_addr, sizeof(srv->bind_addr), "%s",
@@ -226,6 +229,8 @@ tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg) {
     srv->on_request = cfg->on_request;
     srv->is_streaming = cfg->is_streaming;
     srv->userdata = cfg->userdata;
+    srv->is_proxy_trusted = cfg->is_proxy_trusted;
+    srv->parse_proxy_line = cfg->parse_proxy_line;
     atomic_init(&srv->running, false);
     atomic_init(&srv->active_conns, 0);
     return srv;

@@ -154,6 +154,83 @@ static void assert_peer_row_json(const char *body) {
     tr_json_free(arr);
 }
 
+#define TENANT_LINE "PROXY TCP4 100.64.0.99 100.64.0.2 51234 17582\r\n"
+
+static int send_tenant(tr_host_t *host, const char *proxy_line, const char *method, const char *path,
+                       const char *headers) {
+    char req[1024];
+    snprintf(req, sizeof(req), "%s%s %s HTTP/1.1\r\n%sConnection: close\r\n\r\n",
+             proxy_line, method, path, headers);
+    return send_http(tailhttp_port(host->tenant_http), req).status;
+}
+
+/* On a tailnet without certificates, only Tailscale's PROXY line says who the viewer is. */
+static void check_tenant_listener(tr_host_t *host) {
+    const char *good = "Host: 100.64.0.2:7443\r\n";
+    tr_ts_status_t saved = host->ts;
+    host->ts.scheme = TR_SCHEME_HTTP;
+    snprintf(host->ts.authority, sizeof(host->ts.authority), "100.64.0.2:7443");
+    snprintf(host->ts.url, sizeof(host->ts.url), "http://100.64.0.2:7443");
+    host->tenant_http = tr_host_start_tenant_listener(host, 0);
+    assert(host->tenant_http != NULL);
+
+    assert(send_tenant(host, TENANT_LINE, "GET", "/api/device", good) == 200);
+
+    /* Closed without an answer: no line, a malformed or endless one, or not from Tailscale */
+    char endless[200];
+    memset(endless, 'A', sizeof(endless) - 1);
+    endless[sizeof(endless) - 1] = '\0';
+    assert(send_tenant(host, "", "GET", "/api/device", good) == 0);
+    assert(send_tenant(host, "PROXY UNKNOWN\r\n", "GET", "/api/device", good) == 0);
+    assert(send_tenant(host, "PROXY TCP4 100.64.0.99 100.64.0.2 1 2\n", "GET", "/api/device", good) == 0);
+    assert(send_tenant(host, endless, "GET", "/api/device", good) == 0);
+    g_trusted_proxy = false;
+    assert(send_tenant(host, TENANT_LINE, "GET", "/api/device", good) == 0);
+    g_trusted_proxy = true;
+
+    /* Refused: a source outside the tailnet, whatever the client claims, and another host name */
+    assert(send_tenant(host, "PROXY TCP4 192.168.1.5 100.64.0.2 1 2\r\n", "GET", "/api/device",
+                       "Host: 100.64.0.2:7443\r\nX-Forwarded-For: 100.64.0.99\r\n") == 403);
+    assert(send_tenant(host, TENANT_LINE, "GET", "/api/device", "Host: evil.example.com\r\n") == 403);
+    assert(send_tenant(host, TENANT_LINE, "GET", "/api/device",
+                       "Host: 100.64.0.2:7443\r\nTailscale-Funnel-Request: ?1\r\n") == 403);
+
+    /* Actions need the shared address as origin; a missing origin is not enough */
+    assert(send_tenant(host, TENANT_LINE, "POST", "/api/control-state",
+                       "Host: 100.64.0.2:7443\r\nOrigin: http://100.64.0.2:7443\r\n") == 200);
+    assert(send_tenant(host, TENANT_LINE, "POST", "/api/control-state", good) == 403);
+    assert(send_tenant(host, TENANT_LINE, "POST", "/api/control-state",
+                       "Host: 100.64.0.2:7443\r\nOrigin: https://100.64.0.2:7443\r\n") == 403);
+
+    /* Never local, even with the local key */
+    char local[256];
+    snprintf(local, sizeof(local), "Host: 100.64.0.2:7443\r\nOrigin: http://100.64.0.2:7443\r\n"
+             "X-TailRemote-Local: %s\r\n", host->local_key);
+    assert(send_tenant(host, TENANT_LINE, "POST", "/api/direct", local) == 403);
+
+    /* The caller address comes from the line and ignores forwarding headers */
+    tailhttp_header_t xff = { .name = "X-Forwarded-For", .value = "100.64.0.7" };
+    tailhttp_req_t req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.peer_ip, sizeof(req.peer_ip), "127.0.0.1");
+    snprintf(req.proxied_ip, sizeof(req.proxied_ip), "100.64.0.99");
+    req.headers[0] = xff;
+    req.header_count = 1;
+    char caller[64];
+    tr_host_get_caller_ip(host, &req, false, caller, sizeof(caller));
+    assert(strcmp(caller, "100.64.0.99") == 0);
+
+    /* The main listener serves only HTTPS names, so it refuses the tenant address */
+    assert(send_http(tailhttp_port(host->http),
+                     "GET /api/device HTTP/1.1\r\nHost: 100.64.0.2:7443\r\n"
+                     "X-Forwarded-For: 100.64.0.99\r\nConnection: close\r\n\r\n").status == 403);
+
+    tailhttp_stop(host->tenant_http);
+    tailhttp_destroy(host->tenant_http);
+    host->tenant_http = NULL;
+    host->ts = saved;
+}
+
 int main(void) {
     char tmpl[] = "/tmp/tr-peers-auth-XXXXXX";
     char *dir = mkdtemp(tmpl);
@@ -291,6 +368,9 @@ int main(void) {
              "Connection: close\r\n\r\n"
              "{\"enabled\":false}");
     assert(send_http(main_port, req).status == 403);
+
+    /* 7. Tenant listener on a tailnet without certificates */
+    check_tenant_listener(host);
 
     tailhttp_stop(host->direct_http);
     tailhttp_destroy(host->direct_http);

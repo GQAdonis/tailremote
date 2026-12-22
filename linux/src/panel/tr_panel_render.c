@@ -12,6 +12,9 @@ static const char *friendly_ts_subtitle(const tr_panel_state_t *st) {
         if (strstr(e, "not found")) return "Tailscale isn't installed";
         if (strstr(e, "not running") || strstr(e, "stopped") || strstr(e, "Stopped"))
             return "Tailscale isn't running";
+        if (strstr(e, "Update Tailscale")) return "Update Tailscale to connect";
+        if (strstr(e, "Funnel")) return "Turn off Funnel for TailRemote";
+        if (strstr(e, "different application")) return "Another app uses this port";
         return "Tailscale needs attention";
     }
     return st->url[0] ? "Scan QR or copy link to connect" : "Tailscale isn't connected";

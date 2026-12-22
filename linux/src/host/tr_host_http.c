@@ -2,7 +2,6 @@
 #include "tr_settings.h"
 #include "tr_tailscale_proxy_peer.h"
 
-#include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +28,11 @@ static bool extract_xff_last_ip(const tailhttp_req_t *req, char *out, size_t cap
 
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
                            char *out, size_t cap) {
+    /* Set only by the tenant listener, whose clients can write any forwarding header they like. */
+    if (req->proxied_ip[0]) {
+        snprintf(out, cap, "%s", req->proxied_ip);
+        return;
+    }
     if (!is_direct_req && !host->cfg.direct_mode) {
         if (extract_xff_last_ip(req, out, cap)) {
             return;
@@ -38,7 +42,7 @@ void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, boo
 }
 
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req) {
-    if (!host || !req || is_direct_req || host->cfg.direct_mode) return false;
+    if (!host || !req || is_direct_req || host->cfg.direct_mode || req->proxied_ip[0]) return false;
     if (!is_loopback_ip(req->peer_ip)) return false;
     if (tailhttp_header(req, "X-Forwarded-For") != NULL) return false;
     const char *host_hdr = tailhttp_header(req, "Host");
@@ -52,20 +56,16 @@ bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, 
     return tailhttp_const_time_eq(local_hdr, host->local_key);
 }
 
-static bool is_tailnet_ip(const char *ip) {
-    if (!ip || !ip[0]) return false;
-    struct in_addr v4;
-    if (inet_pton(AF_INET, ip, &v4) == 1) {
-        uint32_t addr = ntohl(v4.s_addr);
-        return (addr & 0xFFC00000u) == 0x64400000u;
-    }
-    struct in6_addr v6;
-    if (inet_pton(AF_INET6, ip, &v6) == 1) {
-        return v6.s6_addr[0] == 0xfd && v6.s6_addr[1] == 0x7a &&
-               v6.s6_addr[2] == 0x11 && v6.s6_addr[3] == 0x5c &&
-               v6.s6_addr[4] == 0xa1 && v6.s6_addr[5] == 0xe0;
-    }
-    return false;
+/* A tenant request is addressed to the shared address and comes from a tailnet device. */
+static bool authorize_tenant_request(tr_host_t *host, const tailhttp_req_t *req, const char *host_hdr,
+                                     char *expected_origin, size_t cap) {
+    pthread_mutex_lock(&host->mu);
+    bool allowed = host->ts.scheme == TR_SCHEME_HTTP && host->ts.authority[0] &&
+                   strcmp(host_hdr, host->ts.authority) == 0 &&
+                   tr_tailnet_is_address(req->proxied_ip);
+    if (allowed) snprintf(expected_origin, cap, "%s", host->ts.url);
+    pthread_mutex_unlock(&host->mu);
+    return allowed;
 }
 
 static int auth_rate_limit_retry_after(tr_host_t *host, const char *ip) {
@@ -188,7 +188,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
 
     if (!port_ok) {
         tailhttp_send_error(conn, 400,
-                            "Port must be between 1024 and 65535 (excluding 7443 and 17581).",
+                            "Port must be between 1024 and 65535 (excluding 7443, 17581 and 17582).",
                             NULL, false);
         return;
     }
@@ -334,10 +334,16 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
+    bool is_tenant_req = req->proxied_ip[0] != '\0';
     char expected_origin[320];
     expected_origin[0] = '\0';
 
-    if (is_direct_req) {
+    if (is_tenant_req) {
+        if (!authorize_tenant_request(host, req, host_hdr, expected_origin, sizeof(expected_origin))) {
+            tailhttp_send_error(conn, 403, "Unknown host.", NULL, false);
+            return;
+        }
+    } else if (is_direct_req) {
         snprintf(expected_origin, sizeof(expected_origin), "http://%s", host_hdr);
     } else if (local) {
         uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
@@ -356,7 +362,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         pthread_mutex_lock(&host->mu);
         if (strncmp(host->ts.url, "https://", 8) == 0 && host->ts.url[8] != '\0') {
             const char *ts_authority = host->ts.url + 8;
-            if (strcmp(host_hdr, ts_authority) == 0 && is_tailnet_ip(caller_ip)) {
+            if (strcmp(host_hdr, ts_authority) == 0 && tr_tailnet_is_address(caller_ip)) {
                 snprintf(expected_origin, sizeof(expected_origin), "%s", host->ts.url);
                 allowed = true;
             }
@@ -372,7 +378,8 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     if (strcmp(req->method, "POST") == 0 || strcmp(req->method, "DELETE") == 0 ||
         strcmp(req->method, "PUT") == 0 || strcmp(req->method, "PATCH") == 0) {
         const char *origin = tailhttp_header(req, "Origin");
-        if (!tailhttp_origin_matches(origin, expected_origin)) {
+        bool has_origin = origin && origin[0];
+        if ((is_tenant_req && !has_origin) || !tailhttp_origin_matches(origin, expected_origin)) {
             tailhttp_send_error(conn, 403, "Open this action from TailRemote.", NULL, false);
             return;
         }
@@ -615,6 +622,26 @@ static void host_on_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, vo
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
     host_handle_request(host, conn, req, true);
+}
+
+static void host_on_tenant_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
+    host_handle_request((tr_host_t *)userdata, conn, req, false);
+}
+
+tailhttp_server_t *tr_host_start_tenant_listener(tr_host_t *host, uint16_t port) {
+    tailhttp_config_t tcfg;
+    memset(&tcfg, 0, sizeof(tcfg));
+    tcfg.bind_addr = "127.0.0.1";
+    tcfg.port = port;
+    tcfg.on_request = host_on_tenant_request;
+    tcfg.is_streaming = host_is_streaming;
+    tcfg.userdata = host;
+    tcfg.is_proxy_trusted = tr_tailscale_is_trusted_loopback_proxy;
+    tcfg.parse_proxy_line = tr_tailnet_parse_proxy_line;
+    tailhttp_server_t *srv = tailhttp_create(&tcfg);
+    if (srv && tailhttp_start(srv) == 0) return srv;
+    if (srv) tailhttp_destroy(srv);
+    return NULL;
 }
 
 int tr_host_start_http(tr_host_t *host) {
