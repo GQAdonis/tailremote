@@ -84,8 +84,12 @@ bool isTailscaleHttpsRequired() {
     return model.url.empty() && model.networkError.find(L"login.tailscale.com/admin/dns") != std::wstring::npos;
 }
 
+bool isTailscaleUpdateRequired() {
+    return model.url.empty() && utf8(model.networkError) == tv::kUpdateTailscaleMessage;
+}
+
 bool isTailscaleUnexpectedError() {
-    if (!model.url.empty() || model.networkError.empty() || isTailscaleHttpsRequired())
+    if (!model.url.empty() || model.networkError.empty() || isTailscaleHttpsRequired() || isTailscaleUpdateRequired())
         return false;
     return model.networkError != L"Install Tailscale for Windows" &&
            model.networkError != L"Connect to Tailscale" &&
@@ -376,6 +380,8 @@ void render(bool forceLayout) {
         hintText = T(tv::i18n::Key::HintScanOrCopy);
     else if (isTailscaleHttpsRequired())
         hintText = T(tv::i18n::Key::TailscaleHttpsRequired);
+    else if (isTailscaleUpdateRequired())
+        hintText = T(tv::i18n::Key::TailscaleUpdateRequired);
     else if (isTailscaleUnexpectedError())
         hintText = T(tv::i18n::Key::AiTailscaleFailed);
     else if (!model.networkError.empty())

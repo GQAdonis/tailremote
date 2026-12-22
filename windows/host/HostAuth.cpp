@@ -21,6 +21,7 @@ static std::string toLowerCopy(std::string s) {
     return s;
 }
 std::string peerIP(const Req& req) {
+    if (!req.proxied_addr.empty()) return req.proxied_addr;
     auto chain = req.get_header_value("X-Forwarded-For");
     auto pos = chain.find_last_of(',');
     if (pos != std::string::npos) chain.erase(0, pos + 1);
@@ -225,6 +226,31 @@ bool checkBodyLimit(const Req& r, Res& res) {
     return true;
 }
 
+bool isTailnetMember(const Tailnet& net, const std::string& ip) {
+    const auto has = [&](const std::vector<std::string>& ips) { return std::find(ips.begin(), ips.end(), ip) != ips.end(); };
+    return !ip.empty() && (has(net.selfIps) || std::any_of(net.peers.begin(), net.peers.end(),
+                                                           [&](const TailnetPeer& peer) { return has(peer.ips); }));
+}
+
+// True for a tailnet device that uses the shared address of a tailnet with this scheme.
+bool isTailnetViewer(HostState& state, const Req& r, TailnetScheme scheme) {
+    const std::string host = r.get_header_value("Host");
+    std::lock_guard lock(state.mutex);
+    return !host.empty() && state.net.scheme == scheme && host == state.net.authority &&
+           isTailnetMember(state.net, peerIP(r));
+}
+
+bool isSameOrigin(const Req& r, const char* prefix) {
+    return r.method == "GET" || r.method == "HEAD" ||
+           r.get_header_value("Origin") == prefix + r.get_header_value("Host");
+}
+
+http::Server::HandlerResponse finishTailnetAuth(const Req& r, Res& res, bool allowed) {
+    if (!allowed) replyError(res, "Private same-origin connection required", 403);
+    return allowed && checkBodyLimit(r, res) ? http::Server::HandlerResponse::Unhandled
+                                             : http::Server::HandlerResponse::Handled;
+}
+
 enum class DirectAuthResult { Wrong, Ok, RateLimited };
 
 DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& directCfg,
@@ -245,39 +271,28 @@ DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& d
 }
 } // namespace
 
+bool isTailscaleProxyPeer(const HostState& state, int clientPort, int serverPort) {
+    return state.tailscaleProxyVerifier ? state.tailscaleProxyVerifier(clientPort, serverPort)
+                                        : isLoopbackPeerSystemTailscaled(clientPort, serverPort);
+}
+
 void registerTailnetAuth(http::Server& server, HostState& state) {
     server.set_pre_routing_handler([&state](const Req& r, Res& res) {
-        bool hostLocal = state.local(r);
-        auto host = r.get_header_value("Host");
-        bool allowed = hostLocal;
-        if (!allowed && !state.test && !r.has_header("Tailscale-Funnel-Request")) {
-            const bool proxyOk = state.tailscaleProxyVerifier
-                ? state.tailscaleProxyVerifier(r.remote_port, state.port)
-                : isLoopbackPeerSystemTailscaled(r.remote_port, state.port);
-            if (proxyOk) {
-                std::lock_guard lock(state.mutex);
-                if (host == state.net.authority && !host.empty()) {
-                    auto ip = peerIP(r);
-                    if (!ip.empty()) {
-                        if (std::find(state.net.selfIps.begin(), state.net.selfIps.end(), ip) != state.net.selfIps.end()) {
-                            allowed = true;
-                        } else {
-                            for (const auto& p : state.net.peers)
-                                if (std::find(p.ips.begin(), p.ips.end(), ip) != p.ips.end()) {allowed = true; break;}
-                        }
-                    }
-                }
-            }
-        }
-        if (!allowed || r.has_header("Tailscale-Funnel-Request") ||
-            (r.method != "GET" && r.method != "HEAD" && r.get_header_value("Origin") != (hostLocal ? "http://" : "https://") + host)) {
-            replyError(res, "Private same-origin connection required", 403);
-            return http::Server::HandlerResponse::Handled;
-        }
-        if (!checkBodyLimit(r, res)) {
-            return http::Server::HandlerResponse::Handled;
-        }
-        return http::Server::HandlerResponse::Unhandled;
+        const bool isFunnel = r.has_header("Tailscale-Funnel-Request");
+        const bool hostLocal = state.local(r);
+        const bool isViewer = !hostLocal && !state.test && !isFunnel &&
+                              isTailscaleProxyPeer(state, r.remote_port, state.port) &&
+                              isTailnetViewer(state, r, TailnetScheme::Https);
+        const bool allowed = (hostLocal || isViewer) && !isFunnel && isSameOrigin(r, hostLocal ? "http://" : "https://");
+        return finishTailnetAuth(r, res, allowed);
+    });
+}
+
+void registerTenantAuth(http::Server& server, HostState& state) {
+    server.set_pre_routing_handler([&state](const Req& r, Res& res) {
+        const bool allowed = !r.proxied_addr.empty() && !r.has_header("Tailscale-Funnel-Request") &&
+                             isTailnetViewer(state, r, TailnetScheme::Http) && isSameOrigin(r, "http://");
+        return finishTailnetAuth(r, res, allowed);
     });
 }
 

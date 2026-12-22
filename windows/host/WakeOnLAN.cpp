@@ -79,27 +79,27 @@ struct WsaGuard {
     ~WsaGuard() { if (active) WSACleanup(); }
 };
 
-bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_view broadcast,
+bool relayWakeHttp(const std::string& peerUrl, std::string_view mac, std::string_view broadcast,
                    std::string& viaOut, std::string& errOut) {
-    if (dns.empty() || dns.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != std::string::npos) {
-        errOut = "Invalid relay host name.";
+    const auto endpoint = parseTailnetUrl(peerUrl);
+    if (!endpoint) {
+        errOut = "Invalid relay address.";
         return false;
     }
-    std::wstring hostW(dns.begin(), dns.end());
     auto bodyDoc = MutJsonDoc::object();
     bodyDoc.root().set("mac", mac);
     if (!broadcast.empty()) bodyDoc.root().set("broadcast", broadcast);
     std::string body = bodyDoc.dump();
-    std::wstring headers = L"Origin: https://" + hostW + L":7443\r\nContent-Type: application/json\r\n";
+    std::wstring headers = endpoint->originHeader + L"Content-Type: application/json\r\n";
 
     tv::http::RequestOptions opts;
     opts.method = L"POST";
     opts.path = L"/api/wake";
     opts.headers = headers.c_str();
     opts.body = body;
-    opts.secure = true;
+    opts.secure = endpoint->secure;
     opts.maxBytes = 32768;
-    auto resp = tv::http::requestDirect(hostW.c_str(), 7443, opts, 2000, 2000, 3000, 5000);
+    auto resp = tv::http::requestDirect(endpoint->host.c_str(), 7443, opts, 2000, 2000, 3000, 5000);
     if (!resp.transportOk) {
         errOut = "Relay peer did not respond.";
         return false;
@@ -431,9 +431,9 @@ WakeResult wakeInterfaces(const std::vector<LanInterface>& interfaces, std::stri
     for (const auto& iface : interfaces) {
         const std::string_view bcast = !broadcastOverride.empty() ? broadcastOverride : std::string_view(iface.broadcast);
         for (const auto& peer : onlinePeers) {
-            if (!peer.available || peer.dns.empty() || !matchesSubnet(peer.lan, iface.subnet, iface.ip)) continue;
+            if (!peer.available || peer.url.empty() || !matchesSubnet(peer.lan, iface.subnet, iface.ip)) continue;
             std::string via, err;
-            if (relayWakeHttp(peer.dns, iface.mac, bcast, via, err)) {
+            if (relayWakeHttp(peer.url, iface.mac, bcast, via, err)) {
                 return {true, true, iface.mac, via.empty() ? (peer.name.empty() ? peer.dns : peer.name) : std::move(via), {}, 200};
             }
             lastErr = std::move(err);

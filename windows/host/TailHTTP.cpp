@@ -1,4 +1,5 @@
 #include "TailHTTP.h"
+#include "TailnetTenant.h"
 #include "WinFs.h"
 #include <ws2tcpip.h>
 #include <algorithm>
@@ -10,6 +11,7 @@ namespace tv::http {
 namespace {
 using View = std::string_view;
 constexpr size_t headerLimit = 65536;
+constexpr ULONGLONG proxyLineTimeoutMs = 5000;
 std::string lower(View text) {
     std::string result(text);
     for (auto& c : result) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
@@ -156,6 +158,18 @@ struct Input {
         }
     }
 };
+
+// Reads the line Tailscale writes before a forwarded connection. The deadline covers the whole line.
+bool readProxyLine(Input& in, std::string& source) {
+    size_t budget = kMaxProxyLine;
+    std::string text;
+    in.headerDeadline = GetTickCount64() + proxyLineTimeoutMs;
+    if (in.line(text, budget) != 200) return false;
+    auto address = parseProxyLine(text);
+    if (!address || !isTailnetAddress(*address)) return false;
+    source = std::move(*address);
+    return true;
+}
 
 int headers(Input& in, Request& req) {
     size_t budget = headerLimit;
@@ -431,10 +445,13 @@ bool Server::staticFile(const std::string& path, Response& res) const {
 
 void Server::serve(SOCKET s, std::string peer, int port) {
     Input input{s, {}, {}};
+    std::string proxied;
+    if (proxyVerifier_ && (!readProxyLine(input, proxied) || !proxyVerifier_(port, boundPort_))) return;
     for (;;) {
         Request req;
         req.remote_addr = peer;
         req.remote_port = port;
+        req.proxied_addr = proxied;
         Response res;
         res.stopFlag = &stopping_;
         int status = headers(input, req);
@@ -502,7 +519,7 @@ int Server::bind(const char* address, int port) {
         !getsockname(s, reinterpret_cast<sockaddr*>(&bound), &len)) {
         listener = s;
         stopping_.store(false, std::memory_order_release);
-        result = ntohs(bound.ss_family == AF_INET ? reinterpret_cast<sockaddr_in*>(&bound)->sin_port
+        boundPort_ = result = ntohs(bound.ss_family == AF_INET ? reinterpret_cast<sockaddr_in*>(&bound)->sin_port
                                                   : reinterpret_cast<sockaddr_in6*>(&bound)->sin6_port);
     } else if (s != INVALID_SOCKET) closesocket(s);
     freeaddrinfo(ai);

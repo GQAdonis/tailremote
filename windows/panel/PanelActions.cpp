@@ -418,7 +418,7 @@ bool openUrl(const std::wstring &url, bool appMode) {
 }
 
 void connectPeer(size_t i) {
-    if (i >= peers.size())
+    if (i >= peers.size() || peers[i].url.empty())
         return;
     const ULONGLONG now = GetTickCount64();
     if (isPeerConnecting(peers[i].dns))
@@ -439,8 +439,7 @@ void connectPeer(size_t i) {
         armCooldown(600);
         return;
     }
-    auto url = L"https://" + peers[i].dns + L":7443";
-    if (openUrl(url, /*appMode=*/true)) {
+    if (openUrl(peers[i].url, /*appMode=*/true)) {
         armCooldown(3000);
     } else {
         MessageBoxW(window, T(tv::i18n::Key::ErrOpenBrowser).c_str(), T(tv::i18n::Key::AppTitle).c_str(),

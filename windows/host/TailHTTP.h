@@ -34,6 +34,8 @@ TransferPacer& globalTransferPacer();
 using Fields = tv::FlatMap<std::string, std::string>;
 struct Request {
     std::string method, path, segment, body, remote_addr;
+    // The viewer's tailnet address as Tailscale stated it. Empty unless the server requires a PROXY line.
+    std::string proxied_addr;
     int remote_port{};
     uint64_t contentLength{};
     Fields headers, params;
@@ -71,6 +73,11 @@ public:
     void Post(std::string path, Handler h) { routes.push_back({"POST", std::move(path), std::move(h), {}}); }
     void Post(std::string path, StreamHandler h) { routes.push_back({"POST", std::move(path), {}, std::move(h)}); }
     void set_pre_routing_handler(PreRoute h) { pre = std::move(h); }
+    /// Receives the port of the connecting process and this server's port.
+    using ProxyVerifier = std::function<bool(int clientPort, int serverPort)>;
+    /// Closes, without a response, every connection that Tailscale did not forward from a tailnet device.
+    /// Call before binding.
+    void require_proxy_line(ProxyVerifier verifier) { proxyVerifier_ = std::move(verifier); }
     void mount(const std::wstring& path);
     int bind_to_any_port(const char* address) { return bind(address, 0); }
     bool bind_to_port(const char* address, int port) { return bind(address, port) > 0; }
@@ -84,6 +91,8 @@ private:
     std::wstring root;
     std::vector<Route> routes;
     PreRoute pre;
+    ProxyVerifier proxyVerifier_;
+    int boundPort_ = 0;
     bool wsaOk_ = false;
     SOCKET listener = INVALID_SOCKET;
     std::atomic<bool> stopping_{false};
