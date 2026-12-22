@@ -62,8 +62,8 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
         if let remoteURL {
             let trimmed = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if let parsed = URL(string: trimmed),
-               parsed.scheme?.lowercased() == "https",
-               let host = parsed.host, !host.isEmpty {
+               let host = parsed.host, !host.isEmpty,
+               Self.isShareable(scheme: parsed.scheme?.lowercased(), host: host) {
                 let port = parsed.port.flatMap { UInt16(exactly: $0) } ?? UInt16(TSAccess.remotePort)
                 start(port: port, url: trimmed)
                 return
@@ -74,6 +74,15 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
             return
         }
         stop()
+    }
+
+    /// Plain HTTP is advertised only for tailnet number addresses.
+    static func isShareable(scheme: String?, host: String) -> Bool {
+        switch scheme {
+        case "https": return true
+        case "http": return TailnetAddress.contains(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+        default: return false
+        }
     }
 
     func start(

@@ -15,7 +15,7 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
   systemctl --user enable --now tailremote-host.service
   ```
 
-Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
+Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode; a self-hosted Headscale network needs neither), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
 
 ## Support Matrix
 

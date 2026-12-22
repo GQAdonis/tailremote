@@ -1,0 +1,13 @@
+{
+  "name": "tailremote-core-marketplace",
+  "owner": {
+    "name": "tailremote-core"
+  },
+  "plugins": [
+    {
+      "name": "tailremote-core",
+      "source": "./plugins/tailremote-core",
+      "description": "Make this version of TailRemote work on a Tailscale tailnet or on the owner's multi-tenant Headscale fork, with clear product direction and a designed viewer and host UI, while keeping the native host sub-megabyte."
+    }
+  ]
+}

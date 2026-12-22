@@ -112,6 +112,7 @@ extension AppLanguage {
     time.minAgo
     time.hourAgo
     time.dayAgo
+    tailscale.updateRequired
     """
 
     private static let rawTables: [(String, String)] = [
@@ -186,6 +187,7 @@ extension AppLanguage {
         {n}m ago
         {n}h ago
         {n}d ago
+        Update Tailscale to use TailRemote on this network.
         """),
         ("zh-Hans", """
         TailRemote · 仅本地
@@ -258,6 +260,7 @@ extension AppLanguage {
         {n} 分钟前
         {n} 小时前
         {n} 天前
+        请更新 Tailscale，以便在此网络中使用 TailRemote
         """),
         ("zh-Hant", """
         TailRemote · 僅本機
@@ -330,6 +333,7 @@ extension AppLanguage {
         {n} 分鐘前
         {n} 小時前
         {n} 天前
+        請更新 Tailscale，以便在此網路中使用 TailRemote
         """),
         ("ja", """
         TailRemote · ローカル
@@ -402,6 +406,7 @@ extension AppLanguage {
         {n}分前
         {n}時間前
         {n}日前
+        このネットワークで TailRemote を使うには、Tailscale を更新してください
         """),
         ("ko", """
         TailRemote · 로컬
@@ -474,6 +479,7 @@ extension AppLanguage {
         {n}분 전
         {n}시간 전
         {n}일 전
+        이 네트워크에서 TailRemote를 사용하려면 Tailscale을 업데이트하세요
         """),
         ("de", """
         TailRemote · Lokal
@@ -546,6 +552,7 @@ extension AppLanguage {
         vor {n} Min.
         vor {n} Std.
         vor {n} T.
+        Aktualisiere Tailscale, um TailRemote in diesem Netzwerk zu verwenden
         """),
         ("fr", """
         TailRemote · Local
@@ -618,6 +625,7 @@ extension AppLanguage {
         il y a {n} min
         il y a {n} h
         il y a {n} j
+        Mettez à jour Tailscale pour utiliser TailRemote sur ce réseau
         """),
         ("es", """
         TailRemote · Local
@@ -690,6 +698,7 @@ extension AppLanguage {
         hace {n} min
         hace {n} h
         hace {n} d
+        Actualiza Tailscale para usar TailRemote en esta red
         """),
         ("pt", """
         TailRemote · Local
@@ -762,6 +771,7 @@ extension AppLanguage {
         há {n} min
         há {n} h
         há {n} d
+        Atualize o Tailscale para usar o TailRemote nesta rede
         """),
     ]
 }

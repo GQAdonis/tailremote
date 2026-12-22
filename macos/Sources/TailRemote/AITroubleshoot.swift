@@ -79,5 +79,6 @@ enum AITroubleshoot {
             || error == "Connect Tailscale to continue."
             || error == "Connect to Tailscale."
             || error == TSAccess.AccessError.reconnecting.errorDescription
+            || error == TSAccess.AccessError.updateRequired.errorDescription
     }
 }

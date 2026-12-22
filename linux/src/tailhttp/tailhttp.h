@@ -23,6 +23,7 @@ typedef struct {
     char query[1024];
     char peer_ip[64];
     uint16_t peer_port;
+    char proxied_ip[64];    /* Client address from the PROXY line; empty on ordinary listeners */
     tailhttp_header_t headers[TAILHTTP_MAX_HEADERS];
     size_t header_count;
     int64_t content_length;
@@ -38,12 +39,19 @@ typedef bool (*tailhttp_body_chunk_cb)(const uint8_t *data, size_t len, void *us
 typedef void (*tailhttp_handler_cb)(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 typedef bool (*tailhttp_is_streaming_cb)(const tailhttp_req_t *req, void *userdata);
 
+typedef bool (*tailhttp_proxy_trusted_cb)(const char *peer_ip, uint16_t peer_port, uint16_t server_port);
+typedef bool (*tailhttp_proxy_line_cb)(const char *line, char *client_ip, size_t cap);
+
 typedef struct {
     const char *bind_addr;
     uint16_t port;
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;
+    /* Set both to require a PROXY protocol v1 line at the start of every connection.
+     * A connection is closed without an answer unless both callbacks accept it. */
+    tailhttp_proxy_trusted_cb is_proxy_trusted;
+    tailhttp_proxy_line_cb parse_proxy_line;
 } tailhttp_config_t;
 
 tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg);

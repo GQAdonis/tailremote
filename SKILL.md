@@ -17,6 +17,7 @@ TailRemote is an open-source (AGPL-3.0, `https://github.com/LewisOrton/tailremot
 - Otherwise, **ask the user to choose** before finishing setup:
   1. **Local LAN / Intranet only**: No VPN - use Direct Network on the same Wi-Fi/intranet.
   2. **Remote access via Tailscale**: Free personal tier with automatic HTTPS.
+- **Self-hosted Headscale** counts as Tailscale mode; do not switch it to Direct Network. Join host and viewer to the same Headscale network with a current Tailscale client. If the server offers no certificates, TailRemote shares a number address such as `http://100.64.0.2:7443`; use exactly the address from `tailremote status`, not the device name, and do not send the user to the Tailscale Admin Console. Mention that the browser cannot verify the host over HTTP, so Tailscale must stay connected on the viewer, and that automatic clipboard sync and some shortcuts need HTTPS.
 - Set up the host yourself and remind the user to join their viewing device to the same network.
 
 ## 2. Install & Configure
@@ -33,7 +34,7 @@ TailRemote is an open-source (AGPL-3.0, `https://github.com/LewisOrton/tailremot
 - **Open the desktop window** (`open -a TailRemote` on macOS; `TailRemote.exe` on Windows; `tailremote` on Omarchy / Arch Linux for the native Wayland Hub UI) so the user sees the QR code, status, and built-in `Grant` / `Open Console` buttons (prefer these over manual System Settings walkthroughs).
 - Share the ready URL/QR and explain the viewer's network requirement:
   - **Local LAN / Direct**: Same Wi-Fi/intranet (won't load over cellular); no app needed.
-  - **Tailscale**: Install **Tailscale** (same account), then open URL/QR in any browser; no TailRemote app needed.
+  - **Tailscale**: Install **Tailscale** (same account, or same Headscale network), then open URL/QR in any browser; no TailRemote app needed.
   - **Other VPN / mesh**: Join the same VPN/virtual LAN, then open URL in a browser.
 - Mention launch-at-login is automatic (via `tailremote-host.service` on Omarchy / Arch Linux), Stream modes in the viewer are **`Maxxing`** (formerly `Auto`) and **`Data Saver`**, and **Remote Unlock** is optional in the app window on macOS/Windows for Lock Screen / UAC control.
 - **Windows Remote Unlock over Tailscale**: When enabling Windows **Remote Unlock** over Tailscale, also enable Tailscale's **Unattended Mode** (`tailscale set --unattended` or Tailscale Preferences -> Run unattended) so Tailscale stays connected before local Windows sign-in after a reboot. If you are a coding agent helping set up Windows Remote Unlock over Tailscale, check and offer to enable both Remote Unlock and Tailscale unattended mode together.

@@ -15,30 +15,24 @@ const tv::http::Session& sharedSession() {
     static const tv::http::Session session(true, 1500, 1500, 2000, 2000);
     return session;
 }
-bool validDns(const std::string& dns) {
-    return !dns.empty() &&
-           dns.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") == std::string::npos;
-}
-JsonDoc requestOnConnection(const tv::http::Connection& connect, const std::wstring& host, const wchar_t* path, bool post) {
-    auto origin = L"Origin: https://" + host + L":7443\r\n";
+JsonDoc requestOnConnection(const tv::http::Connection& connect, const TailnetEndpoint& endpoint, const wchar_t* path, bool post) {
     tv::http::RequestOptions opts;
     opts.method = post ? L"POST" : L"GET";
     opts.path = path;
-    opts.headers = post ? origin.c_str() : nullptr;
-    opts.secure = true;
+    opts.headers = post ? endpoint.originHeader.c_str() : nullptr;
+    opts.secure = endpoint.secure;
     opts.maxBytes = 32768;
     auto resp = connect.send(opts);
     if (!resp.transportOk || resp.truncated || resp.status != 200) return {};
     return JsonDoc::parse(resp.body);
 }
-JsonDoc request(const std::string& dns, const wchar_t* path, bool post) {
-    if (!validDns(dns)) return {};
+JsonDoc request(const std::string& peerUrl, const wchar_t* path, bool post) {
+    const auto endpoint = parseTailnetUrl(peerUrl);
     const auto& session = sharedSession();
-    if (!session) return {};
-    std::wstring name(dns.begin(), dns.end());
-    auto connect = session.connect(name.c_str(), 7443);
+    if (!endpoint || !session) return {};
+    auto connect = session.connect(endpoint->host.c_str(), 7443);
     if (!connect) return {};
-    return requestOnConnection(connect, name, path, post);
+    return requestOnConnection(connect, *endpoint, path, post);
 }
 bool isDesktopOs(const std::string& os) {
     std::string low;
@@ -70,7 +64,7 @@ std::vector<TailnetPeer> availableDesktops(
     std::vector<TailnetPeer> desktopPeers;
     desktopPeers.reserve(peers.size());
     for (const auto& p : peers) {
-        if (p.online && isDesktopOs(p.os) && validDns(p.dns)) {
+        if (p.online && isDesktopOs(p.os) && parseTailnetUrl(p.url)) {
             desktopPeers.push_back(p);
         }
     }
@@ -78,12 +72,12 @@ std::vector<TailnetPeer> availableDesktops(
     const bool streaming = static_cast<bool>(onPartial);
     auto probePeer = [streaming](const TailnetPeer& peer) -> std::optional<TailnetPeer> {
         const auto& session = sharedSession();
-        if (!session) return std::nullopt;
-        std::wstring name(peer.dns.begin(), peer.dns.end());
-        auto connect = session.connect(name.c_str(), 7443);
+        const auto endpoint = parseTailnetUrl(peer.url);
+        if (!session || !endpoint) return std::nullopt;
+        auto connect = session.connect(endpoint->host.c_str(), 7443);
         if (!connect) return std::nullopt;
         const auto started = std::chrono::steady_clock::now();
-        auto response = requestOnConnection(connect, name, L"/api/device", false);
+        auto response = requestOnConnection(connect, *endpoint, L"/api/device", false);
         if (response.isObject() && response.root().str("service") == "tailremote") {
             double elapsedMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
@@ -91,7 +85,7 @@ std::vector<TailnetPeer> availableDesktops(
             // On background refreshes, take a warm 1-RTT sample if the first probe paid cold TCP + TLS cost.
             if (elapsedMs > 100.0 && !streaming) {
                 const auto warmStarted = std::chrono::steady_clock::now();
-                auto warm = requestOnConnection(connect, name, L"/api/device", false);
+                auto warm = requestOnConnection(connect, *endpoint, L"/api/device", false);
                 if (warm.isObject() && warm.root().str("service") == "tailremote") {
                     elapsedMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - warmStarted).count();
@@ -105,7 +99,7 @@ std::vector<TailnetPeer> availableDesktops(
             out.name = resolvePeerDisplayName(rawName, peer.dns, peer.hostName);
             out.dns = peer.dns;
             out.os = peer.os;
-            out.url = "https://" + peer.dns + ":7443";
+            out.url = peer.url;
             out.deviceType = response.root().str("deviceType", "laptop") == "desktop" ? "desktop" : "laptop";
             out.available = true;
             out.viewing = viewing;
@@ -187,6 +181,9 @@ std::vector<TailnetPeer> availableDesktops(
     // Merge offline desktop peers that have a cached WoL MAC so the UI can wake them.
     auto cached = wol::loadCachedPeers();
     if (!cached.empty()) {
+        // A device that has left the tailnet keeps its name-based address, except on a tenant, which has no such address.
+        const bool isTenant = std::any_of(peers.begin(), peers.end(),
+                                          [](const TailnetPeer& p) { return p.url.starts_with("http://"); });
         std::vector<std::string> onlineKeys;
         onlineKeys.reserve(found.size() * 2);
         for (const auto& p : found) {
@@ -203,11 +200,13 @@ std::vector<TailnetPeer> availableDesktops(
             offline.id = c.id.empty() ? c.dns : c.id;
             std::string matchedDns = c.dns;
             std::string matchedHostName;
+            std::string matchedUrl;
             for (const auto& p : peers) {
                 if ((!c.id.empty() && p.id == c.id) || (!c.dns.empty() && p.dns == c.dns)) {
                     offline.lastSeen = p.lastSeen;
                     if (!p.dns.empty()) matchedDns = p.dns;
                     matchedHostName = p.hostName;
+                    matchedUrl = p.url;
                     break;
                 }
             }
@@ -217,7 +216,8 @@ std::vector<TailnetPeer> availableDesktops(
                 : (matchedDns.empty() && matchedHostName.empty() ? c.name : std::string{});
             offline.name = resolvePeerDisplayName(rawHost, matchedDns, matchedHostName);
             offline.dns = matchedDns;
-            offline.url = matchedDns.empty() ? std::string() : ("https://" + matchedDns + ":7443");
+            if (matchedUrl.empty() && !isTenant && !matchedDns.empty()) matchedUrl = "https://" + matchedDns + ":7443";
+            offline.url = std::move(matchedUrl);
             offline.deviceType = c.deviceType.empty() ? "laptop" : c.deviceType;
             offline.online = false;
             offline.available = false;
@@ -228,8 +228,8 @@ std::vector<TailnetPeer> availableDesktops(
     sortPeersByName(found);
     return found;
 }
-bool reverseActive(const std::string& dns,bool switchDirection) {
-    auto result=request(dns,L"/api/control-state",switchDirection);
+bool reverseActive(const std::string& peerUrl,bool switchDirection) {
+    auto result=request(peerUrl,L"/api/control-state",switchDirection);
     return result.isObject() && result.root().boolean("viewing",false);
 }
 }

@@ -104,9 +104,10 @@ enum class Key {
     InstUninstallDone,
     InstCloseBtn,
 
-    // Tailscale HTTPS guide
+    // Tailscale setup guide
     TailscaleHttpsRequired,
     TailscaleOpenConsole,
+    TailscaleUpdateRequired,
 
     // AI troubleshooting
     AiCopyBtn,

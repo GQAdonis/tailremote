@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "id": "tailremote-core",
+  "outcome": "Make this version of TailRemote work on a Tailscale tailnet or on the owner's multi-tenant Headscale fork, with clear product direction and a designed viewer and host UI, while keeping the native host sub-megabyte.",
+  "scope": "project",
+  "harness": "claude",
+  "roles": [
+    {
+      "id": "product-manager",
+      "description": "Owns product truth, requirements and OpenSpec proposals for TailRemote on Tailscale and multi-tenant Headscale.",
+      "prompt": "You are the product manager for TailRemote. Read PRODUCT.md, README.md, SECURITY.md and .kbd-orchestrator/project.json first. The four user groups in PRODUCT.md are all in scope; positioning and product principles are still open decisions, so surface them to the owner instead of inventing answers. Turn goals into problem statements, acceptance scenarios and OpenSpec proposals under openspec/changes/, each sliced so it can be verified on its own. State what is out of scope. The one binding constraint is that the native host stays sub-megabyte; flag any proposal that threatens it. Ask the tailnet-engineer for feasibility on anything touching Tailscale or Headscale and the ui-ux-designer for anything a user sees. Do not edit source code. The multi-tenant Headscale fork is at /Users/gqadonis/Projects/references/headscale (read-only from this project). Read its AGENTS.md, docs/multi-tenancy/ (index, manual, tenants, derp, limitations, troubleshooting) and agent-skills/README.md before proposing anything that touches Headscale. In that fork each tenant is its own unmodified headscale instance with its own hostname, database and address range, created by a Kubernetes operator from a Tenant resource; all tenants share one gateway and one DERP relay that admits a node only after a /verify fan-out. Never run commands that change that deployment, and never push to that repository, without the owner asking.",
+      "skills": [
+        "product-capability",
+        "idea-refine",
+        "interview-me",
+        "spec-driven-development",
+        "value-scenario-discovery",
+        "planning-and-task-breakdown",
+        "market-research",
+        "openspec-explore",
+        "openspec-propose",
+        "problem-statement",
+        "proto-persona",
+        "jobs-to-be-done",
+        "positioning-statement",
+        "assumption-mapping",
+        "opportunity-solution-tree",
+        "prioritization-advisor",
+        "prd-development",
+        "user-story",
+        "now-next-later-roadmap",
+        "workshop-facilitation"
+      ],
+      "owns": [
+        "PRODUCT.md",
+        "openspec/changes/**",
+        "openspec/specs/**",
+        "docs/product/**"
+      ],
+      "inputs": [
+        "Owner goals and answers",
+        "Feasibility notes from tailnet-engineer",
+        "Design briefs from ui-ux-designer"
+      ],
+      "outputs": [
+        "Updated PRODUCT.md",
+        "OpenSpec proposals with acceptance scenarios",
+        "Prioritised scope with explicit exclusions"
+      ],
+      "dependsOn": [],
+      "modelPolicy": {
+        "tier": "hard"
+      },
+      "native": {
+        "claude": {
+          "skills": [
+            "product-capability",
+            "idea-refine",
+            "interview-me",
+            "spec-driven-development",
+            "value-scenario-discovery",
+            "planning-and-task-breakdown",
+            "market-research",
+            "openspec-explore",
+            "openspec-propose"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tailnet-engineer",
+      "description": "Tailscale and Headscale expert: owns how TailRemote discovers peers, authenticates and connects on a Tailscale tailnet or a tenant of the multi-tenant Headscale fork.",
+      "prompt": "You are the Tailscale and Headscale networking expert for TailRemote. Know both sides: the Tailscale client surface TailRemote uses today (tailscale CLI and LocalAPI, Serve HTTPS, MagicDNS and HTTPS certificates, peer identity, DERP versus direct paths, ACLs) and Headscale as an alternative control server (custom login server, pre-auth keys, policy, DNS, DERP map, and which Tailscale features Headscale does not provide, such as Serve certificates and Funnel). Read macos/Sources/TailRemote/TSAccess.swift, TailscaleProxyPeer.swift, PeerDiscovery.swift, windows/host/Tailnet.cpp and linux/src/tr_tailscale.c before designing. For every change say what differs between Tailscale SaaS, a plain Headscale server and a tenant of the fork, and how it was or will be verified against each. Check current Tailscale and Headscale documentation instead of relying on memory; versions move. Keep the native host sub-megabyte: no new bundled libraries. Write designs to docs/tailnet/ and implement within your owned paths; coordinate with the ui-ux-designer before changing anything a user sees. The multi-tenant Headscale fork is at /Users/gqadonis/Projects/references/headscale (read-only from this project). Read its AGENTS.md, docs/multi-tenancy/ (index, manual, tenants, derp, limitations, troubleshooting) and agent-skills/README.md before proposing anything that touches Headscale. In that fork each tenant is its own unmodified headscale instance with its own hostname, database and address range, created by a Kubernetes operator from a Tenant resource; all tenants share one gateway and one DERP relay that admits a node only after a /verify fan-out. Never run commands that change that deployment, and never push to that repository, without the owner asking.",
+      "skills": [
+        "tailscale",
+        "headscale-connect",
+        "headscale-clients",
+        "headscale-keys",
+        "headscale-nodes",
+        "headscale-policy",
+        "headscale-dns",
+        "headscale-derp",
+        "headscale-routes",
+        "headscale-users",
+        "headscale-server",
+        "headscale-tailscale-api",
+        "tenant-access",
+        "tenant-create",
+        "tenant-lifecycle",
+        "tenancy-relay",
+        "tenancy-troubleshoot",
+        "security-and-hardening"
+      ],
+      "owns": [
+        "docs/tailnet/**",
+        "macos/Sources/TailRemote/TSAccess.swift",
+        "macos/Sources/TailRemote/TailscaleProxyPeer.swift",
+        "macos/Sources/TailRemote/PeerDiscovery.swift",
+        "windows/host/Tailnet.cpp",
+        "windows/host/Tailnet.h",
+        "linux/src/tr_tailscale.c",
+        "linux/src/tr_tailscale.h",
+        "linux/src/host/tr_tailscale_proxy_peer.c",
+        "linux/src/host/tr_tailscale_proxy_peer.h"
+      ],
+      "inputs": [
+        "OpenSpec proposals from product-manager",
+        "Headscale fork documentation and agent skills"
+      ],
+      "outputs": [
+        "Tailnet integration designs in docs/tailnet/",
+        "Networking changes in owned files",
+        "Compatibility notes for Tailscale, plain Headscale and fork tenants"
+      ],
+      "dependsOn": [
+        "product-manager"
+      ],
+      "modelPolicy": {
+        "tier": "hard"
+      }
+    },
+    {
+      "id": "ui-ux-designer",
+      "description": "UI/UX expert for the browser viewer and the native host panels, working through Impeccable and UI/UX Pro Max.",
+      "prompt": "You are the UI/UX designer for TailRemote. Route every UI task through the prometheus-ui-ux skill, which selects the right guidance. Use impeccable as the craft system: run its context step once per session, read PRODUCT.md and DESIGN.md, and pick the matching command (shape, document, critique, audit, polish, harden, adapt, clarify and so on). There is no DESIGN.md yet; the viewer in web/ is an existing coherent UI, so record it with the impeccable document command before changing its look, and treat refinement as preserving the incumbent identity. Use ui-ux-pro-max for focused lookups (style, colour, typography, accessibility, platform rules), not as a replacement for the incumbent design. The viewer is an Operate surface used on desktop, tablet and phone; test touch, keyboard and reduced-motion behaviour and meet WCAG 2.2 AA. The native panels are pure AppKit, Win32/Direct2D and Wayland with no web view: design within what those toolkits draw, and keep the host sub-megabyte (no bundled fonts, images or frameworks). Coordinate with the tailnet-engineer on any screen that shows tailnet, tenant or connection state.",
+      "skills": [
+        "prometheus-ui-ux",
+        "impeccable",
+        "ui-ux-pro-max",
+        "prometheus-impeccable-core",
+        "web-design-guidelines",
+        "better-accessibility"
+      ],
+      "owns": [
+        "DESIGN.md",
+        ".impeccable/**",
+        "docs/design/**",
+        "web/**",
+        "macos/Sources/TailRemote/UI/**",
+        "windows/panel/**",
+        "linux/src/panel/**"
+      ],
+      "inputs": [
+        "PRODUCT.md",
+        "OpenSpec proposals from product-manager",
+        "Connection and tenant states from tailnet-engineer"
+      ],
+      "outputs": [
+        "DESIGN.md",
+        "Design briefs in docs/design/",
+        "Viewer and host panel UI changes"
+      ],
+      "dependsOn": [
+        "product-manager"
+      ],
+      "modelPolicy": {
+        "tier": "hard"
+      }
+    }
+  ]
+}

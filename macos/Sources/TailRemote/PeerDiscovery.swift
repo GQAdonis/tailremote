@@ -10,6 +10,8 @@ struct DesktopPeer: Sendable, Equatable {
     let viewing: Bool
     let deviceType: String?
     let url: URL?
+    /// MagicDNS name, kept apart from `url` because some tailnets are reached by number address.
+    let dnsName: String
     let lan: [LANInterface]
     let lastSeen: Date?
 
@@ -26,6 +28,7 @@ struct DesktopPeer: Sendable, Equatable {
         viewing: Bool = false,
         deviceType: String? = nil,
         url: URL? = nil,
+        dnsName: String? = nil,
         lan: [LANInterface] = [],
         lastSeen: Date? = nil
     ) {
@@ -38,6 +41,7 @@ struct DesktopPeer: Sendable, Equatable {
         self.viewing = viewing
         self.deviceType = deviceType
         self.url = url
+        self.dnsName = dnsName ?? url?.host ?? ""
         self.lan = lan
         self.lastSeen = lastSeen
     }
@@ -224,7 +228,7 @@ enum PeerDiscovery {
         let lan = ((dict["lan"] as? [[String: Any]]) ?? []).compactMap(LANInterface.init(dictionary:))
         return DesktopPeer(id: node.ID, name: name, hostName: rawName.isEmpty ? nil : rawName, available: true,
                            latencyMs: latencyMs, networkPath: node.activeNetworkPath,
-                           viewing: viewing, deviceType: deviceType, url: url,
+                           viewing: viewing, deviceType: deviceType, url: url, dnsName: node.dnsName,
                            lan: lan.isEmpty ? (cached?.lan ?? []) : lan)
     }
 
@@ -293,11 +297,13 @@ enum PeerDiscovery {
                 tailscaleHostName: node.HostName
             )
             return DesktopPeer(id: node.ID, name: name, hostName: cached.hostName, available: false,
-                               deviceType: cached.deviceType, url: node.url, lan: cached.lan, lastSeen: lastSeen)
+                               deviceType: cached.deviceType, url: node.url, dnsName: node.dnsName,
+                               lan: cached.lan, lastSeen: lastSeen)
         }
         return recent[node.ID].map {
             let name = resolvePeerDisplayName(hostName: $0, dnsName: node.DNSName, tailscaleHostName: node.HostName)
-            return DesktopPeer(id: node.ID, name: name, hostName: $0.isEmpty ? nil : $0, available: false, url: node.url, lastSeen: lastSeen)
+            return DesktopPeer(id: node.ID, name: name, hostName: $0.isEmpty ? nil : $0, available: false,
+                               url: node.url, dnsName: node.dnsName, lastSeen: lastSeen)
         }
     }
 
@@ -312,7 +318,7 @@ enum PeerDiscovery {
             return DesktopPeer(id: peer.id, name: peer.name, hostName: peer.hostName, available: true,
                                latencyMs: peer.latencyMs, networkPath: node.activeNetworkPath ?? peer.networkPath,
                                viewing: peer.viewing, deviceType: peer.deviceType, url: peer.url ?? node.url,
-                               lan: peer.lan)
+                               dnsName: node.dnsName, lan: peer.lan)
         })
         WakeOnLAN.cacheOnlinePeers(finalPeers, to: wolCacheURL)
         return finalPeers
@@ -396,7 +402,7 @@ enum PeerDiscovery {
                                             finalPeer = DesktopPeer(id: peer.id, name: peer.name, hostName: peer.hostName, available: true,
                                                                     latencyMs: warmMs, networkPath: peer.networkPath,
                                                                     viewing: peer.viewing, deviceType: peer.deviceType,
-                                                                    url: peer.url, lan: peer.lan)
+                                                                    url: peer.url, dnsName: peer.dnsName, lan: peer.lan)
                                         }
                                         record(finalPeer)
                                         group.leave()
@@ -433,8 +439,8 @@ enum PeerDiscovery {
         let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.ID, $0) })
         return peers.map { peer in
             let node = nodesByID[peer.id]
-            let dns = (node?.DNSName ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            let urlStr = peer.url?.absoluteString ?? (dns.isEmpty ? "" : "https://\(dns):\(TSAccess.remotePort)")
+            let dns = node?.dnsName ?? ""
+            let urlStr = (peer.url ?? node?.url)?.absoluteString ?? ""
             var row: [String: Any] = [
                 "id": peer.id,
                 "name": peer.name,

@@ -100,9 +100,11 @@ struct tr_host {
     tr_vdisp_state_t vdisp;
     bool serve_started;
     bool serve_owned;
+    tr_tailnet_scheme_t serve_scheme;   /* Scheme of the route published last */
 
     tailhttp_server_t *http;
     tailhttp_server_t *direct_http;
+    tailhttp_server_t *tenant_http;     /* Only on a tailnet without certificates */
     tr_mdns_t *direct_mdns;
     uint16_t direct_port;
     bool direct_want_enabled;
@@ -158,8 +160,16 @@ void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, boo
                            char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
 tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
+tailhttp_server_t *tr_host_start_tenant_listener(tr_host_t *host, uint16_t port);
 void tr_host_sync_direct_mdns(tr_host_t *host);
 int tr_host_start_http(tr_host_t *host);
+
+/* tr_host_tenant.c */
+bool tr_host_is_published_as(const tr_host_t *host, tr_tailnet_scheme_t scheme);
+int tr_host_publish(tr_host_t *host, tr_tailnet_scheme_t scheme, char *err, size_t err_cap);
+void tr_host_unpublish(tr_host_t *host);
+void tr_host_stop_tenant_listener(tr_host_t *host);
+void tr_host_note_missing_address(tr_ts_status_t *ts);
 
 /* tr_host_status.c */
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d);

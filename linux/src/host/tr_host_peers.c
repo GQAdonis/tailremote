@@ -49,16 +49,6 @@ static int compare_peer_rows(const void *va, const void *vb) {
     return strcasecmp(a->name, b->name);
 }
 
-static void format_peer_url(const tr_ts_peer_t *tp, char *out, size_t cap) {
-    if (tp->dns[0]) {
-        snprintf(out, cap, "https://%s:%u", tp->dns, (unsigned)TR_TS_DEFAULT_HTTPS_PORT);
-    } else if (tp->ipv4[0]) {
-        snprintf(out, cap, "https://%s:%u", tp->ipv4, (unsigned)TR_TS_DEFAULT_HTTPS_PORT);
-    } else if (cap > 0) {
-        out[0] = '\0';
-    }
-}
-
 static void format_network_path(const tr_ts_peer_t *tp, char *out, size_t cap) {
     if (tp->cur_addr[0]) {
         snprintf(out, cap, "direct");
@@ -88,14 +78,14 @@ void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     for (size_t i = 0; i < ts.peer_count && job_count < TR_TS_MAX_PEERS; ++i) {
         const tr_ts_peer_t *tp = &ts.peers[i];
         if (!is_desktop_os(tp->os) || !tp->online) continue;
-        const char *target = tp->dns[0] ? tp->dns : tp->ipv4;
-        if (!target[0]) continue;
+        char peer_url[320];
+        tr_tailscale_peer_url(&ts, tp, TR_TS_DEFAULT_HTTPS_PORT, peer_url, sizeof(peer_url));
+        if (!peer_url[0]) continue;
 
         tr_host_probe_meta_t *m = &meta[job_count++];
         memset(m, 0, sizeof(*m));
         m->ts_peer = *tp;
-        snprintf(m->probe_url, sizeof(m->probe_url), "https://%s:%u/api/device",
-                 target, (unsigned)TR_TS_DEFAULT_HTTPS_PORT);
+        snprintf(m->probe_url, sizeof(m->probe_url), "%s/api/device", peer_url);
     }
 
     tr_curl_probe_item_t *items = NULL;
@@ -149,7 +139,7 @@ void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                                        dst->name, sizeof(dst->name));
         snprintf(dst->dns, sizeof(dst->dns), "%s", m->ts_peer.dns);
         snprintf(dst->os, sizeof(dst->os), "%s", m->ts_peer.os);
-        format_peer_url(&m->ts_peer, dst->url, sizeof(dst->url));
+        tr_tailscale_peer_url(&ts, &m->ts_peer, TR_TS_DEFAULT_HTTPS_PORT, dst->url, sizeof(dst->url));
         snprintf(dst->device_type, sizeof(dst->device_type), "%s", dev_type[0] ? dev_type : "desktop");
         dst->available = true;
         dst->viewing = viewing;
@@ -222,7 +212,7 @@ void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                                        dst->name, sizeof(dst->name));
         snprintf(dst->dns, sizeof(dst->dns), "%s", tp->dns);
         snprintf(dst->os, sizeof(dst->os), "%s", tp->os);
-        format_peer_url(tp, dst->url, sizeof(dst->url));
+        tr_tailscale_peer_url(&ts, tp, TR_TS_DEFAULT_HTTPS_PORT, dst->url, sizeof(dst->url));
         snprintf(dst->device_type, sizeof(dst->device_type), "%s",
                  cached->device_type[0] ? cached->device_type : "desktop");
         dst->available = false;

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "activeTeam": "tailremote-core",
+  "manifest": ".agent-team/tailremote-core/team.json",
+  "target": "claude",
+  "nativeDefinitions": [
+    ".claude/agents/product-manager.md",
+    ".claude/agents/tailnet-engineer.md",
+    ".claude/agents/ui-ux-designer.md"
+  ],
+  "instructionFiles": [
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "delegation": "native-definitions",
+  "limitations": [
+    "Native definition presence is not live invocation evidence. The active harness owns permissions, models, concurrency and delegation.",
+    "When delegation is unavailable, use selected role instructions sequentially and report it; builder-context review is not independent.",
+    "Zed external ACP agents use their native configuration; Zed parallel threads are not an automatic delegation API."
+  ]
+}

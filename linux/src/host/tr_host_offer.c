@@ -6,21 +6,15 @@
 #include <string.h>
 #include <strings.h>
 
-static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port, bool switch_direction) {
-    if (!peer_dns || !peer_dns[0]) return false;
+static bool check_peer_reverse_control(const char *origin, bool switch_direction) {
+    if (!origin || !origin[0]) return false;
     const tr_curl_api_t *curl = tr_curl_get();
     if (!curl) return false;
 
     void *easy = curl->easy_init();
     if (!easy) return false;
 
-    char origin[320];
     char url[384];
-    if (https_port == 443) {
-        snprintf(origin, sizeof(origin), "https://%s", peer_dns);
-    } else {
-        snprintf(origin, sizeof(origin), "https://%s:%u", peer_dns, (unsigned)https_port);
-    }
     snprintf(url, sizeof(url), "%s/api/control-state", origin);
 
     char resp_buf[512];
@@ -231,7 +225,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
 
     if (!is_direct_req && !host->cfg.direct_mode) {
-        char peer_dns[256] = {0};
+        char peer_origin[320] = {0};
         uint16_t https_port = host->cfg.https_port;
         pthread_mutex_lock(&host->mu);
         bool is_self = (host->ts.ipv4[0] && strcmp(host->ts.ipv4, owner) == 0) ||
@@ -241,14 +235,15 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                 const tr_ts_peer_t *p = &host->ts.peers[i];
                 bool ip_match = (p->ipv4[0] && strcmp(p->ipv4, owner) == 0) ||
                                 (p->ipv6[0] && strcmp(p->ipv6, owner) == 0);
-                if (ip_match && p->dns[0] && is_desktop_peer_os(p->os)) {
-                    snprintf(peer_dns, sizeof(peer_dns), "%s", p->dns);
+                bool has_name = p->dns[0] || host->ts.scheme == TR_SCHEME_HTTP;
+                if (ip_match && has_name && is_desktop_peer_os(p->os)) {
+                    tr_tailscale_peer_url(&host->ts, p, https_port, peer_origin, sizeof(peer_origin));
                     break;
                 }
             }
         }
         pthread_mutex_unlock(&host->mu);
-        if (peer_dns[0] && check_peer_reverse_control(peer_dns, https_port, switch_direction)) {
+        if (peer_origin[0] && check_peer_reverse_control(peer_origin, switch_direction)) {
             release_pending_offer(host, offer_id);
             tr_json_free(body);
             tailhttp_send_error(conn, 409, "The other desktop is controlling this one.",

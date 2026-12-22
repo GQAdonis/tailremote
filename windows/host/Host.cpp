@@ -6,6 +6,7 @@
 #include "Firewall.h"
 #include "Service.h"
 #include "SettingsStore.h"
+#include "TenantListener.h"
 #include "VirtualDisplay.h"
 #include "WinFs.h"
 #include <algorithm>
@@ -49,7 +50,7 @@ void registerPeersRoute(http::Server& server, HostState& state, ProgressiveDisco
                    .set("name", p.name)
                    .set("dns", p.dns)
                    .set("os", p.os)
-                   .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":7443")) : p.url)
+                   .set("url", p.url)
                    .set("deviceType", p.deviceType.empty() ? "laptop" : p.deviceType)
                    .set("available", p.available)
                    .set("canWake", !p.lan.empty())
@@ -132,7 +133,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     HostState state(options ? options->transferDirectory : std::wstring{});
     state.test = test;
     state.physicalModes = !test || testOutput;
-    state.port = options ? options->port : (test ? 17582 : 17581);
+    state.port = options ? options->port : (test ? 17583 : 17581);
     state.localHost = "127.0.0.1:" + std::to_string(state.port);
     state.localKey = settings::generateLocalKey();
     if (state.localKey.empty()) {
@@ -171,6 +172,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::unique_ptr<http::Server> directServer;
     std::thread directThread;
     DirectMdnsAdvertiser directMdns;
+    ProgressiveDiscovery progDisc;
+    TenantListener tenantListener(state, [&](http::Server& tenant) {
+        registerCommonRoutes(tenant, false, state);
+        registerPeersRoute(tenant, state, progDisc, quitting);
+    });
 
     auto& mutex = state.mutex;
     auto& net = state.net;
@@ -191,11 +197,12 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             directMdns.stop();
             return;
         }
-        std::string authority;
+        std::string authority, url;
         bool directOn = false;
         {
             std::lock_guard lock(mutex);
             authority = net.authority;
+            url = net.url();
             directOn = directCfg.enabled;
         }
         if (!authority.empty()) {
@@ -204,7 +211,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 unsigned long parsed = std::strtoul(authority.c_str() + colon + 1, nullptr, 10);
                 if (parsed > 0 && parsed <= 65535) servePort = static_cast<uint16_t>(parsed);
             }
-            directMdns.start(deviceName(), {}, servePort, {}, "https://" + authority);
+            directMdns.start(deviceName(), {}, servePort, {}, url);
             return;
         }
         if (directOn && directServer && boundDirectPort > 0) {
@@ -235,6 +242,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             }
             r = readTailnet();
             if (!r.ok()) return r;
+            // The listener must run before Tailscale sends viewers to it.
+            if (r.net.scheme == TailnetScheme::Http && !tenantListener.start(r.error)) {
+                r.errKind = TailnetErrKind::Fatal;
+                return r;
+            }
             if (!configureServe(r.net, r.error, &r.errKind)) {
                 if (r.errKind == TailnetErrKind::None) r.errKind = TailnetErrKind::Fatal;
             }
@@ -246,6 +258,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             if (quitting) return;
             res = attempt();
         }
+        const bool sharesOverHttps = res.ok() && res.net.scheme == TailnetScheme::Https;
         Tailnet current = std::move(res.net);
         if (!res.ok()) {
             current.authority.clear();
@@ -255,6 +268,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             std::lock_guard lock(mutex);
             net = std::move(current);
         }
+        if (sharesOverHttps) tenantListener.stop();
         syncMdns();
     };
     state.available = [test, fixtureWindow, testOutput] {
@@ -284,7 +298,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     };
     using Clock = std::chrono::steady_clock;
     state.local = [&state](const Req& r){
-        return r.get_header_value("Host") == state.localHost &&
+        return r.proxied_addr.empty() && r.get_header_value("Host") == state.localHost &&
                !r.has_header("X-Forwarded-For") &&
                !state.localKey.empty() &&
                constantTimeEqual(r.get_header_value(settings::kLocalKeyHeader), state.localKey);
@@ -452,7 +466,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         return true;
     };
 
-    ProgressiveDiscovery progDisc;
     auto joinProgDisc = [&] {
         std::thread toJoin;
         {
@@ -657,6 +670,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     stopDirectServer();
     maintenance.request_stop();
     maintenance.join();
+    tenantListener.stop();
     directMdns.stop();
     joinProgDisc();
     updaterMgr.setOnStateChanged(nullptr);

@@ -295,7 +295,7 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
     if (!p->state.port_buf[0] || !end || *end != '\0' ||
         !tr_settings_is_valid_direct_port((int)val, p->state.host_port)) {
         p->state.port_err = true;
-        tr_panel_show_toast(p, "Port must be 1024-65535 (not 7443/17581)", 2400);
+        tr_panel_show_toast(p, "Port must be 1024-65535 (not 7443/17581/17582)", 2400);
         return;
     }
     uint16_t cur = p->state.direct_port ? p->state.direct_port : TR_DIRECT_DEFAULT_PORT;

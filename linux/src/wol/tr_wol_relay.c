@@ -1,7 +1,7 @@
 #include "tr_wol_internal.h"
+#include "tr_tailnet_tenant.h"
 #include "util/tr_curl.h"
 
-#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -12,22 +12,13 @@ static int64_t wol_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
-static bool is_valid_relay_host(const char *dns) {
-    if (!dns || !dns[0]) return false;
-    for (const char *p = dns; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (!(isalnum(c) || c == '.' || c == '-')) return false;
-    }
-    return true;
-}
-
-int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char *broadcast,
-                               int timeout_ms,
-                               char *via_out, size_t via_cap,
-                               char *err_buf, size_t err_cap) {
+int tr_wol_relay_timeout(const tr_wol_online_peer_t *peer, const char *mac, const char *broadcast,
+                         int timeout_ms,
+                         char *via_out, size_t via_cap,
+                         char *err_buf, size_t err_cap) {
     if (via_out && via_cap > 0) via_out[0] = '\0';
-    if (!is_valid_relay_host(peer_dns)) {
-        wol_set_error(err_buf, err_cap, NULL, 502, "Invalid relay host name.");
+    if (!peer || !tr_tailnet_is_peer_url(peer->url)) {
+        wol_set_error(err_buf, err_cap, NULL, 502, "Invalid relay address.");
         return -1;
     }
     if (timeout_ms <= 0) {
@@ -62,8 +53,8 @@ int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char
 
     char url[340];
     char origin_hdr[340];
-    snprintf(url, sizeof(url), "https://%s:7443/api/wake", peer_dns);
-    snprintf(origin_hdr, sizeof(origin_hdr), "Origin: https://%s:7443", peer_dns);
+    snprintf(url, sizeof(url), "%s/api/wake", peer->url);
+    snprintf(origin_hdr, sizeof(origin_hdr), "Origin: %s", peer->url);
 
     void *hdrs = NULL;
     hdrs = curl->slist_append(hdrs, origin_hdr);
@@ -115,7 +106,7 @@ int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char
 
     const char *via = tr_jv_is_obj(parsed) ? tr_jv_str(tr_jv_get(parsed, "via"), NULL) : NULL;
     if (via_out && via_cap > 0) {
-        snprintf(via_out, via_cap, "%s", (via && via[0]) ? via : peer_dns);
+        snprintf(via_out, via_cap, "%s", (via && via[0]) ? via : peer->dns);
     }
     tr_json_free(parsed);
     return 0;
@@ -125,28 +116,31 @@ typedef struct {
     char id[128];
     char name[128];
     char dns[256];
+    char base_url[320];
     char url[340];
 } wol_probe_meta_t;
 
 size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
                                           const char *const *peer_names,
                                           const char *const *peer_dns,
+                                          const char *const *peer_urls,
                                           size_t peer_count,
                                           int64_t deadline_ms,
                                           tr_wol_online_peer_t *out, size_t cap) {
-    if (!out || cap == 0 || !peer_dns || peer_count == 0) return 0;
+    if (!out || cap == 0 || !peer_dns || !peer_urls || peer_count == 0) return 0;
     if (deadline_ms > 0 && wol_now_ms() >= deadline_ms) return 0;
 
     wol_probe_meta_t meta[TR_WOL_MAX_CACHED_PEERS];
     size_t job_count = 0;
     for (size_t i = 0; i < peer_count && job_count < TR_WOL_MAX_CACHED_PEERS; ++i) {
-        if (!is_valid_relay_host(peer_dns[i])) continue;
+        if (!tr_tailnet_is_peer_url(peer_urls[i])) continue;
         wol_probe_meta_t *m = &meta[job_count++];
         memset(m, 0, sizeof(*m));
         snprintf(m->id, sizeof(m->id), "%s", (peer_ids && peer_ids[i]) ? peer_ids[i] : "");
         snprintf(m->name, sizeof(m->name), "%s", (peer_names && peer_names[i]) ? peer_names[i] : "");
         snprintf(m->dns, sizeof(m->dns), "%s", peer_dns[i]);
-        snprintf(m->url, sizeof(m->url), "https://%s:7443/api/device", peer_dns[i]);
+        snprintf(m->base_url, sizeof(m->base_url), "%s", peer_urls[i]);
+        snprintf(m->url, sizeof(m->url), "%s/api/device", peer_urls[i]);
     }
     if (job_count == 0) return 0;
 
@@ -199,6 +193,7 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
         snprintf(op->name, sizeof(op->name), "%s",
                  name[0] ? name : (m->name[0] ? m->name : m->dns));
         snprintf(op->dns, sizeof(op->dns), "%s", m->dns);
+        snprintf(op->url, sizeof(op->url), "%s", m->base_url);
         op->available = true;
         tr_wol_parse_lan_array(tr_jv_get(root, "lan"), op->lans, &op->lan_count, TR_WOL_MAX_PEER_LANS);
         tr_json_free(root);
@@ -358,8 +353,8 @@ void tr_wol_wake_interfaces_deadline(const tr_lan_iface_t *interfaces, size_t if
                               err, sizeof(err), fn_ctx);
             } else {
                 int tms = (rem < 5000) ? (int)rem : 5000;
-                rc = tr_wol_relay_https_timeout(peer->dns, iface->mac, bcast, tms,
-                                                via, sizeof(via), err, sizeof(err));
+                rc = tr_wol_relay_timeout(peer, iface->mac, bcast, tms,
+                                          via, sizeof(via), err, sizeof(err));
             }
             if (rc == 0) {
                 if (!sent_any) {

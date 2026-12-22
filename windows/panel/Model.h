@@ -256,8 +256,7 @@ inline std::optional<DiscoverResult> discover(bool progressive = false, size_t s
             return;
         std::optional<int> latencyMs;
         if (auto lat = p["latencyMs"]; lat.isInt()) latencyMs = lat.i32();
-        auto urlStr = p.str("url");
-        std::wstring url = urlStr.empty() ? (dns.empty() ? std::wstring() : (L"https://" + dns + L":7443")) : wide(urlStr);
+        std::wstring url = wide(p.str("url"));
         std::string dtype = p.str("deviceType", "laptop") == "desktop" ? "desktop" : "laptop";
         bool viewing = p.boolean("viewing", false);
         bool available = p.boolean("available", true);

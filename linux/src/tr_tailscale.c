@@ -173,6 +173,45 @@ static void extract_ips(const tr_jv_t *ips_arr, char *ipv4, size_t v4_cap, char 
     }
 }
 
+static bool has_cert_domains(const tr_jv_t *root) {
+    const tr_jv_t *domains = tr_jv_get(root, "CertDomains");
+    if (!tr_jv_is_arr(domains)) return false;
+    for (size_t i = 0; i < tr_jv_len(domains); ++i) {
+        if (tr_jv_str(tr_jv_at(domains, i), "")[0]) return true;
+    }
+    return false;
+}
+
+static void set_shared_address(const tr_jv_t *root, tr_ts_status_t *out, uint16_t port) {
+    const char *suffix = tr_jv_str(tr_jv_get(tr_jv_get(root, "CurrentTailnet"), "MagicDNSSuffix"), "");
+    out->scheme = tr_tailnet_choose_scheme(suffix, has_cert_domains(root));
+
+    char number_host[80];
+    const char *host = out->dns;
+    if (out->scheme == TR_SCHEME_HTTP) {
+        (void)tr_tailnet_url_host(out->ipv4, out->ipv6, number_host, sizeof(number_host));
+        host = number_host;
+    }
+    if (!host[0]) return;
+    tr_tailnet_format_url(out->scheme, host, port, out->url, sizeof(out->url));
+    snprintf(out->authority, sizeof(out->authority), "%s", strstr(out->url, "://") + 3);
+}
+
+void tr_tailscale_peer_url(const tr_ts_status_t *st, const tr_ts_peer_t *peer, uint16_t port,
+                           char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!st || !peer) return;
+
+    char number_host[80];
+    const char *host = peer->dns[0] ? peer->dns : peer->ipv4;
+    if (st->scheme == TR_SCHEME_HTTP) {
+        (void)tr_tailnet_url_host(peer->ipv4, peer->ipv6, number_host, sizeof(number_host));
+        host = number_host;
+    }
+    if (host[0]) tr_tailnet_format_url(st->scheme, host, port, out, cap);
+}
+
 TR_TS_TESTABLE int tr_tailscale_query_with_bin(const char *ts_bin, tr_ts_status_t *out, uint16_t https_port) {
     if (!out) return -1;
     memset(out, 0, sizeof(*out));
@@ -216,14 +255,7 @@ TR_TS_TESTABLE int tr_tailscale_query_with_bin(const char *ts_bin, tr_ts_status_
         extract_ips(tr_jv_get(self, "TailscaleIPs"),
                     out->ipv4, sizeof(out->ipv4),
                     out->ipv6, sizeof(out->ipv6));
-        if (out->dns[0]) {
-            if (https_port == 443) {
-                snprintf(out->authority, sizeof(out->authority), "%s", out->dns);
-            } else {
-                snprintf(out->authority, sizeof(out->authority), "%s:%u", out->dns, (unsigned)https_port);
-            }
-            snprintf(out->url, sizeof(out->url), "https://%s", out->authority);
-        }
+        set_shared_address(root, out, https_port);
     }
 
     const tr_jv_t *peers = tr_jv_get(root, "Peer");
@@ -274,6 +306,138 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
         out, https_port);
 }
 
+static int fail_with(char *err_out, size_t err_cap, const char *message) {
+    if (err_out && err_cap > 0) snprintf(err_out, err_cap, "%s", message);
+    return -1;
+}
+
+/* Parsed `tailscale serve status --json`, or NULL. The caller frees it. */
+static tr_jv_t *read_serve_config(const char *ts_bin) {
+    const char *argv[] = { ts_bin, "serve", "status", "--json", NULL };
+    char *raw = NULL;
+    size_t raw_len = 0;
+    int rc = run_cmd_capture(argv, false, &raw, &raw_len, 256 * 1024);
+    tr_jv_t *config = (rc == 0 && raw) ? tr_json_parse(raw, raw_len) : NULL;
+    free(raw);
+    if (tr_jv_is_obj(config)) return config;
+    tr_json_free(config);
+    return NULL;
+}
+
+static bool read_tenant_route(const char *ts_bin, uint16_t public_port, uint16_t https_local_port,
+                              tr_tenant_route_t *state) {
+    tr_jv_t *config = read_serve_config(ts_bin);
+    if (!config) return false;
+    *state = tr_tenant_route_evaluate(config, public_port, https_local_port);
+    tr_json_free(config);
+    return true;
+}
+
+static bool remove_serve_route(const char *ts_bin, const char *kind, uint16_t public_port) {
+    char port_arg[32];
+    snprintf(port_arg, sizeof(port_arg), "--%s=%u", kind, (unsigned)public_port);
+    const char *argv[] = { ts_bin, "serve", port_arg, "off", NULL };
+    return run_cmd_capture(argv, false, NULL, NULL, 4096) == 0;
+}
+
+static const char kUpdateTailscale[] = "Update Tailscale to use TailRemote on this network.";
+static const char kNotPublished[] = "Tailscale did not publish TailRemote.";
+static const char kServeStatusUnavailable[] = "Could not read Tailscale's Serve settings.";
+
+static int publish_tenant_route(const char *ts_bin, uint16_t public_port, char *err_out, size_t err_cap) {
+    char tcp_arg[32];
+    char target_arg[64];
+    snprintf(tcp_arg, sizeof(tcp_arg), "--tcp=%u", (unsigned)public_port);
+    snprintf(target_arg, sizeof(target_arg), "tcp://127.0.0.1:%u", (unsigned)TR_TENANT_LOCAL_PORT);
+    const char *argv[] = { ts_bin, "serve", "--bg", tcp_arg, "--proxy-protocol=1", target_arg, NULL };
+    char *out = NULL;
+    size_t out_len = 0;
+    int rc = run_cmd_capture(argv, true, &out, &out_len, 8192);
+    if (rc != 0) {
+        const char *message = kNotPublished;
+        while (out && out_len > 0 && (out[out_len - 1] == '\n' || out[out_len - 1] == '\r')) {
+            out[--out_len] = '\0';
+        }
+        if (tr_tenant_is_unknown_proxy_flag(out)) {
+            message = kUpdateTailscale;
+        } else if (out && out_len > 0 && !strstr(out, "login.tailscale.com")) {
+            /* Tailscale's own admin pages do not manage this network, so never point to them. */
+            message = out;
+        }
+        (void)fail_with(err_out, err_cap, message);
+    }
+    free(out);
+    return rc == 0 ? 0 : -1;
+}
+
+TR_TS_TESTABLE int tr_tailscale_tenant_start_with_bin(const char *ts_bin, uint16_t public_port,
+                                                      uint16_t https_local_port,
+                                                      char *err_out, size_t err_cap) {
+    if (public_port == 0) public_port = TR_TS_DEFAULT_HTTPS_PORT;
+    if (!ts_bin || !ts_bin[0]) return fail_with(err_out, err_cap, "tailscale CLI not found");
+
+    char problem[160];
+    tr_tenant_route_t state;
+    if (!read_tenant_route(ts_bin, public_port, https_local_port, &state)) {
+        return fail_with(err_out, err_cap, kServeStatusUnavailable);
+    }
+    if (state == TR_TENANT_ROUTE_READY) return 0;
+    if (tr_tenant_route_problem(state, public_port, problem, sizeof(problem))) {
+        return fail_with(err_out, err_cap, problem);
+    }
+    if (state != TR_TENANT_ROUTE_MISSING) {
+        const char *kind = state == TR_TENANT_ROUTE_REPLACE_HTTPS ? "https" : "tcp";
+        if (!remove_serve_route(ts_bin, kind, public_port)) {
+            return fail_with(err_out, err_cap, "Could not replace TailRemote's old Tailscale route.");
+        }
+    }
+    if (publish_tenant_route(ts_bin, public_port, err_out, err_cap) != 0) return -1;
+
+    /* A Tailscale service older than its command-line tool drops the PROXY setting without an error. */
+    if (!read_tenant_route(ts_bin, public_port, https_local_port, &state)) {
+        return fail_with(err_out, err_cap, kServeStatusUnavailable);
+    }
+    if (state == TR_TENANT_ROUTE_READY) return 0;
+    if (tr_tenant_route_problem(state, public_port, problem, sizeof(problem))) {
+        return fail_with(err_out, err_cap, problem);
+    }
+    if (state != TR_TENANT_ROUTE_REPLACE_TCP) return fail_with(err_out, err_cap, kNotPublished);
+    (void)remove_serve_route(ts_bin, "tcp", public_port);
+    return fail_with(err_out, err_cap, kUpdateTailscale);
+}
+
+int tr_tailscale_tenant_start(uint16_t public_port, uint16_t https_local_port,
+                              char *err_out, size_t err_cap) {
+    char ts_bin[PATH_MAX];
+    return tr_tailscale_tenant_start_with_bin(
+        resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin)) ? ts_bin : NULL,
+        public_port, https_local_port, err_out, err_cap);
+}
+
+TR_TS_TESTABLE int tr_tailscale_tenant_stop_with_bin(const char *ts_bin, uint16_t public_port) {
+    if (public_port == 0) public_port = TR_TS_DEFAULT_HTTPS_PORT;
+    if (!ts_bin || !ts_bin[0]) return -1;
+    tr_jv_t *config = read_serve_config(ts_bin);
+    if (!config) return -1;
+    bool is_own = tr_tenant_route_is_own(config, public_port);
+    tr_json_free(config);
+    return (!is_own || remove_serve_route(ts_bin, "tcp", public_port)) ? 0 : -1;
+}
+
+int tr_tailscale_tenant_stop(uint16_t public_port) {
+    char ts_bin[PATH_MAX];
+    return tr_tailscale_tenant_stop_with_bin(
+        resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin)) ? ts_bin : NULL, public_port);
+}
+
+bool tr_tailscale_tenant_is_active(uint16_t public_port) {
+    if (public_port == 0) public_port = TR_TS_DEFAULT_HTTPS_PORT;
+    char ts_bin[PATH_MAX];
+    tr_tenant_route_t state;
+    return resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin)) &&
+           read_tenant_route(ts_bin, public_port, 0, &state) && state == TR_TENANT_ROUTE_READY;
+}
+
 TR_TS_TESTABLE int tr_tailscale_serve_start_with_bin(const char *ts_bin, uint16_t local_port,
                                                      uint16_t https_port, char *err_out, size_t err_cap) {
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
@@ -312,9 +476,11 @@ TR_TS_TESTABLE int tr_tailscale_serve_start_with_bin(const char *ts_bin, uint16_
 
 int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err_out, size_t err_cap) {
     char ts_bin[PATH_MAX];
-    return tr_tailscale_serve_start_with_bin(
-        resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin)) ? ts_bin : NULL,
-        local_port, https_port, err_out, err_cap);
+    bool found = resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin));
+    /* If this fails, publishing below reports the port that is still taken. */
+    if (found) (void)tr_tailscale_tenant_stop_with_bin(ts_bin, https_port);
+    return tr_tailscale_serve_start_with_bin(found ? ts_bin : NULL,
+                                             local_port, https_port, err_out, err_cap);
 }
 
 int tr_tailscale_serve_stop(uint16_t https_port) {

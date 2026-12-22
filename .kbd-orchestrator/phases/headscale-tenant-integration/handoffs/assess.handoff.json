@@ -1,0 +1,11 @@
+{
+  "stage": "assess",
+  "completedAt": "2026-12-22T03:04:02Z",
+  "outputs": [
+    "assessment.md"
+  ],
+  "nextStage": "analyze",
+  "summaryForNext": "TailRemote cannot publish on the deployed Headscale tenant because it issues no HTTPS certificates. Recommended: private Tailscale Serve over HTTP on non-Tailscale tailnets, no cluster change. Proposal support-headscale-tenants awaits owner approval; unverified host identity over HTTP needs explicit acceptance; one-word names need a real-device check first.",
+  "skipped": false,
+  "skipReason": null
+}

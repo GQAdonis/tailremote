@@ -234,7 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let hadInitialSnapshot = self.lastNetworkPathStatus != nil
                     self.lastNetworkPathStatus = status
                     if hadInitialSnapshot && status == .satisfied {
-                        self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.isTailnetOnline)
+                        // A number address can change with the network, so read it again even when connected.
+                        let isSettled = self.isTailnetOnline && self.host.access?.url.scheme != "http"
+                        self.tailnetRecovery.handleNetworkSatisfied(isConnected: isSettled)
                     }
                 }
             }
@@ -280,7 +282,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func executeTailnetSync(logErrors: Bool) async -> Bool {
         let wasConnected = isTailnetOnline
         do {
-            let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected)
+            let access = try await TSAccess.connectWithGrace(
+                wasConnected: wasConnected,
+                connect: { [server] in
+                    try await TSAccess.connect(prepareHTTP: { try await server?.startTenantListener() })
+                }
+            )
             guard !Task.isCancelled else { return isTailnetOnline }
             await server.setRemoteURL(access.url)
             host.access = access

@@ -281,7 +281,7 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
 
     pthread_mutex_lock(&host->mu);
     bool stopping = host->stopping;
-    bool serve_started = host->serve_started;
+    bool serve_started = tr_host_is_published_as(host, host->ts.scheme);
     bool no_serve = host->cfg.no_serve;
     uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
     uint16_t https_port = host->cfg.https_port;
@@ -294,20 +294,23 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
 
     tr_ts_status_t fresh;
     tr_tailscale_query(&fresh, https_port);
-    if (fresh.running && fresh.url[0] == '\0' && fresh.error[0] == '\0') {
-        snprintf(fresh.error, sizeof(fresh.error), "Tailscale MagicDNS URL unavailable");
-    }
+    tr_host_note_missing_address(&fresh);
 
     pthread_mutex_lock(&host->mu);
     stopping = host->stopping;
-    serve_started = host->serve_started;
+    /* A tailnet that gained or lost certificates needs the other kind of route. */
+    serve_started = tr_host_is_published_as(host, fresh.scheme);
     pthread_mutex_unlock(&host->mu);
     if (stopping) return false;
+    /* A changed route could let clients invent an address, so the tenant route is checked again. */
+    if (serve_started && fresh.scheme == TR_SCHEME_HTTP) {
+        serve_started = tr_tailscale_tenant_is_active(https_port);
+    }
 
     if (fresh.running && fresh.url[0] != '\0') {
         if (!no_serve && !serve_started) {
             char serr[256] = {0};
-            int serve_rc = tr_tailscale_serve_start(bound_port, https_port, serr, sizeof(serr));
+            int serve_rc = tr_host_publish(host, fresh.scheme, serr, sizeof(serr));
 
             char prev_err[sizeof(host->ts.error)];
             const char *cur_err = serr[0] ? serr : "tailscale serve failed";
@@ -315,7 +318,7 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
             if (host->stopping) {
                 pthread_mutex_unlock(&host->mu);
                 if (serve_rc == 0) {
-                    tr_tailscale_serve_stop(https_port);
+                    tr_host_unpublish(host);
                 }
                 return false;
             }
@@ -343,6 +346,8 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
             tr_serve_log_error_if_changed(stderr, prev_err, cur_err);
             return true;
         }
+
+        if (no_serve) (void)tr_host_publish(host, fresh.scheme, fresh.error, sizeof(fresh.error));
 
         pthread_mutex_lock(&host->mu);
         if (!host->stopping) {
@@ -554,6 +559,7 @@ int tr_host_start(tr_host_t *host) {
     }
 
     tr_tailscale_query(&host->ts, host->cfg.https_port);
+    if (!host->cfg.direct_mode) tr_host_note_missing_address(&host->ts);
     if (host->ts.hostname[0]) {
         snprintf(host->hostname, sizeof(host->hostname), "%s", host->ts.hostname);
     }
@@ -574,7 +580,7 @@ int tr_host_start(tr_host_t *host) {
                                         host->direct_token, host->url, sizeof(host->url));
     } else if (host->ts.running && host->ts.url[0] && !host->cfg.no_serve) {
         char serr[256] = {0};
-        if (tr_tailscale_serve_start(bound_port, host->cfg.https_port, serr, sizeof(serr)) == 0) {
+        if (tr_host_publish(host, host->ts.scheme, serr, sizeof(serr)) == 0) {
             host->serve_started = true;
             host->serve_owned = true;
             snprintf(host->url, sizeof(host->url), "%s", host->ts.url);
@@ -587,11 +593,14 @@ int tr_host_start(tr_host_t *host) {
             tr_serve_log_error_if_changed(stderr, "", cur_err);
         }
     } else if (host->ts.running && host->ts.url[0]) {
+        char lerr[256] = {0};
+        if (tr_host_publish(host, host->ts.scheme, lerr, sizeof(lerr)) != 0) {
+            pthread_mutex_lock(&host->mu);
+            snprintf(host->ts.error, sizeof(host->ts.error), "%s", lerr);
+            pthread_mutex_unlock(&host->mu);
+        }
         snprintf(host->url, sizeof(host->url), "%s", host->ts.url);
     } else {
-        if (host->ts.running && !host->ts.url[0] && !host->ts.error[0]) {
-            snprintf(host->ts.error, sizeof(host->ts.error), "Tailscale MagicDNS URL unavailable");
-        }
         snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
     }
 
@@ -644,6 +653,7 @@ void tr_host_stop(tr_host_t *host) {
         tailhttp_destroy(host->http);
         host->http = NULL;
     }
+    tr_host_stop_tenant_listener(host);
     if (host->local_key_written) {
         tr_settings_remove_local_key(host->local_key);
         host->local_key_written = false;
@@ -656,7 +666,7 @@ void tr_host_stop(tr_host_t *host) {
         host->direct_port = 0;
     }
     if (host->serve_owned || host->serve_started) {
-        tr_tailscale_serve_stop(host->cfg.https_port);
+        tr_host_unpublish(host);
         host->serve_started = false;
         host->serve_owned = false;
     }
@@ -739,13 +749,15 @@ void tr_host_sync_direct_mdns(tr_host_t *host) {
     uint16_t direct_port = host->cfg.direct_mode
                                ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
                                : (host->direct_http ? tailhttp_port(host->direct_http) : host->direct_port);
+    bool is_tenant = host->ts.scheme == TR_SCHEME_HTTP;
     char ts_url[256] = {0};
     if (ts_active) snprintf(ts_url, sizeof(ts_url), "%s", host->ts.url);
     char hostname[128];
     snprintf(hostname, sizeof(hostname), "%s", host->hostname);
     pthread_mutex_unlock(&host->mu);
 
-    if (ts_active && !tr_tailscale_serve_is_active(ts_port)) {
+    if (ts_active && !(is_tenant ? tr_tailscale_tenant_is_active(ts_port)
+                                 : tr_tailscale_serve_is_active(ts_port))) {
         ts_active = false;
         ts_url[0] = '\0';
     }

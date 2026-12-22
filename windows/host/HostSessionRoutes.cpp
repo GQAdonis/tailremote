@@ -136,7 +136,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!parseFrameRate(offer["fps"], fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr))
             return replyError(res, parseErr, 400);
 
-        std::string ip, dns, key, idErr;
+        std::string ip, viewerUrl, key, idErr;
         if (!generateId(key, &idErr)) return replyError(res, idErr, 400);
         auto owner = ownerOf(r);
         if (!offer["displayID"].isString()) return replyError(res, "Missing displayID", 400);
@@ -177,7 +177,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 if (ip.empty()) return replyError(res, "No Tailscale IPv4 address", 400);
                 if (!test) {
                     for (const auto& peer : net.peers) for (const auto& address : peer.ips)
-                        if (address == owner) dns = peer.dns;
+                        if (address == owner) viewerUrl = peer.url;
                 }
             }
             auto outputs=available();
@@ -219,7 +219,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
             return replyError(res, msg, 400);
         };
-        if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
+        if (!isDirect && !test && reverseActive(viewerUrl, offer.boolean("switchDirection",false))) {
             std::lock_guard lock(mutex);
             sessions.erase(key);
             auto doc = MutJsonDoc::object();

@@ -62,7 +62,7 @@ std::wstring executableDirectory() {
     return fs::parentPath(path);
 }
 
-bool tailscale(std::wstring args, std::string& output, std::string& err, TailnetErrKind* kindOut) {
+bool tailscale(std::wstring args, std::string& output, std::string& err, TailnetErrKind* kindOut, bool captureErrors) {
     output.clear();
     if (kindOut) *kindOut = TailnetErrKind::None;
     auto fail = [&](TailnetErrKind kind, const char* msg) {
@@ -82,7 +82,7 @@ bool tailscale(std::wstring args, std::string& output, std::string& err, Tailnet
     si.dwFlags = STARTF_USESTDHANDLES;
     Handle discard{CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    si.hStdError = discard.h;
+    si.hStdError = captureErrors ? writer.h : discard.h;
     si.hStdOutput = writer.h;
     PROCESS_INFORMATION pi{};
     auto cmd = L"\"" + exe + L"\" " + args;
@@ -128,75 +128,94 @@ std::string TailnetPeer::activeNetworkPath() const {
     return {};
 }
 
-TailnetResult readTailnet() {
+namespace {
+TailnetResult failStatus(TailnetErrKind kind, const char* message) {
     TailnetResult out;
-    std::string raw;
-    if (!tailscale(L"status --json", raw, out.error, &out.errKind)) return out;
-    auto stateDoc = JsonDoc::parse(raw);
+    out.errKind = kind;
+    out.error = message;
+    return out;
+}
+
+std::string dnsName(JsonVal node) {
+    auto name = node.str("DNSName");
+    if (name.ends_with('.')) name.pop_back();
+    return name;
+}
+
+/// The host and port of a device's shared address, or empty if it has none.
+std::string sharedAuthority(TailnetScheme scheme, const std::string& dns, const std::vector<std::string>& ips) {
+    const std::string host = scheme == TailnetScheme::Http ? tailnetUrlHost(ips) : dns;
+    return host.empty() ? std::string() : host + ":7443";
+}
+
+TailnetPeer parsePeer(JsonVal node, TailnetScheme scheme) {
+    TailnetPeer peer;
+    peer.id = node.str("ID");
+    peer.hostName = node.str("HostName");
+    peer.dns = dnsName(node);
+    peer.name = resolvePeerDisplayName(peer.hostName, peer.dns);
+    peer.os = node.str("OS");
+    peer.curAddr = node.str("CurAddr");
+    peer.relay = node.str("Relay");
+    peer.lastSeen = node.str("LastSeen");
+    peer.online = node.boolean("Online", false);
+    peer.active = node.boolean("Active", false);
+    node["TailscaleIPs"].forEachArray([&](JsonVal ip) {
+        if (ip.isString()) peer.ips.push_back(ip.str());
+    });
+    const std::string authority = sharedAuthority(scheme, peer.dns, peer.ips);
+    if (!authority.empty()) peer.url = urlPrefix(scheme) + authority;
+    return peer;
+}
+} // namespace
+
+TailnetResult parseTailnetStatus(std::string_view json) {
+    auto stateDoc = JsonDoc::parse(json);
     auto state = stateDoc.root();
     const std::string backendState = state.isObject() ? state.str("BackendState") : std::string{};
-    if (backendState == "Starting") {
-        out.errKind = TailnetErrKind::Transient;
-        out.error = "Tailscale is reconnecting...";
-        return out;
-    }
-    if (backendState != "Running") {
-        out.errKind = TailnetErrKind::Fatal;
-        out.error = "Connect to Tailscale";
-        return out;
-    }
+    if (backendState == "Starting") return failStatus(TailnetErrKind::Transient, "Tailscale is reconnecting...");
+    if (backendState != "Running") return failStatus(TailnetErrKind::Fatal, "Connect to Tailscale");
+
     auto self = state["Self"];
-    std::string dns = self.str("DNSName");
-    if (dns.ends_with('.')) dns.pop_back();
-    if (dns.empty()) {
-        out.errKind = TailnetErrKind::Fatal;
-        out.error = "Tailscale DNS unavailable";
-        return out;
-    }
-    out.net.authority = dns + ":7443";
+    const std::string dns = dnsName(self);
+    if (dns.empty()) return failStatus(TailnetErrKind::Fatal, "Tailscale DNS unavailable");
+
+    TailnetResult out;
+    Tailnet& net = out.net;
     self["TailscaleIPs"].forEachArray([&](JsonVal item) {
         auto ip = item.str();
         if (ip.empty()) return;
-        out.net.selfIps.push_back(ip);
-        if (out.net.ip.empty() && ip.find(':') == std::string::npos) out.net.ip = std::move(ip);
+        net.selfIps.push_back(ip);
+        if (net.ip.empty() && ip.find(':') == std::string::npos) net.ip = std::move(ip);
     });
-    if (out.net.ip.empty()) {
-        out.errKind = TailnetErrKind::Fatal;
-        out.error = "Tailscale IPv4 unavailable";
-        return out;
-    }
-    if (!self.boolean("Online", true)) {
-        out.errKind = TailnetErrKind::Transient;
-        out.error = "Tailscale is reconnecting...";
-        return out;
-    }
+    if (net.ip.empty()) return failStatus(TailnetErrKind::Fatal, "Tailscale IPv4 unavailable");
+    if (!self.boolean("Online", true)) return failStatus(TailnetErrKind::Transient, "Tailscale is reconnecting...");
+
     state["CertDomains"].forEachArray([&](JsonVal item) {
         auto domain = item.str();
-        if (!domain.empty()) out.net.certDomains.push_back(std::move(domain));
+        if (!domain.empty()) net.certDomains.push_back(std::move(domain));
     });
+    net.scheme = chooseTailnetScheme(state["CurrentTailnet"].str("MagicDNSSuffix"), !net.certDomains.empty());
+    net.authority = sharedAuthority(net.scheme, dns, net.selfIps);
+    if (net.authority.empty()) return failStatus(TailnetErrKind::Fatal, "Tailscale address unavailable.");
     state["Peer"].forEachObject([&](std::string_view, JsonVal node) {
-        auto name = node.str("DNSName");
-        if (name.ends_with('.')) name.pop_back();
-        TailnetPeer peer;
-        peer.id = node.str("ID");
-        peer.hostName = node.str("HostName");
-        peer.name = resolvePeerDisplayName(peer.hostName, name);
-        peer.dns = name;
-        peer.os = node.str("OS");
-        peer.curAddr = node.str("CurAddr");
-        peer.relay = node.str("Relay");
-        peer.lastSeen = node.str("LastSeen");
-        peer.online = node.boolean("Online", false);
-        peer.active = node.boolean("Active", false);
-        node["TailscaleIPs"].forEachArray([&](JsonVal ip) {
-            if (ip.isString()) peer.ips.push_back(ip.str());
-        });
-        out.net.peers.push_back(std::move(peer));
+        net.peers.push_back(parsePeer(node, net.scheme));
     });
     return out;
 }
 
+TailnetResult readTailnet() {
+    TailnetResult failed;
+    std::string raw;
+    if (!tailscale(L"status --json", raw, failed.error, &failed.errKind)) return failed;
+    return parseTailnetStatus(raw);
+}
+
 bool configureServe(const Tailnet& net, std::string& err, TailnetErrKind* kindOut) {
-    return configureServeWith(net, err, kindOut, tailscale);
+    return configureServeWith(net, err, kindOut,
+                              [](std::wstring args, std::string& out, std::string& runErr, TailnetErrKind* runKind) {
+        const bool isJson = args.ends_with(L"--json");
+        return tailscale(std::move(args), out, runErr, runKind, !isJson);
+    });
 }
 } // namespace tv

@@ -37,6 +37,7 @@ typedef struct {
     char id[128];
     char name[128];
     char dns[256];
+    char url[320];      /* Address of TailRemote on the peer; required for a real relay */
     tr_lan_iface_t lans[TR_WOL_MAX_PEER_LANS];
     size_t lan_count;
     bool available;
@@ -107,14 +108,15 @@ int tr_wol_send_magic_packet(const char *mac, const char *broadcast,
                              const tr_lan_iface_t *local_lans, size_t local_lan_count,
                              char *err_buf, size_t err_cap, int *http_status_out);
 
-int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char *broadcast,
-                               int timeout_ms,
-                               char *via_out, size_t via_cap,
-                               char *err_buf, size_t err_cap);
+int tr_wol_relay_timeout(const tr_wol_online_peer_t *peer, const char *mac, const char *broadcast,
+                         int timeout_ms,
+                         char *via_out, size_t via_cap,
+                         char *err_buf, size_t err_cap);
 
 size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
                                           const char *const *peer_names,
                                           const char *const *peer_dns,
+                                          const char *const *peer_urls,
                                           size_t peer_count,
                                           int64_t deadline_ms,
                                           tr_wol_online_peer_t *out, size_t cap);

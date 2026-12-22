@@ -97,10 +97,15 @@ void replyEmpty(Res& res, int status = 200);
 void replyError(Res& res, std::string_view msg, int status = 400);
 void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s);
 JsonDoc parseBody(const std::string& text);
+/// The viewer's tailnet address: stated in the PROXY line on a tenant, otherwise added by Tailscale to the headers.
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
+/// True when the loopback connection from `clientPort` belongs to the Tailscale service.
+bool isTailscaleProxyPeer(const HostState& state, int clientPort, int serverPort);
 void registerTailnetAuth(http::Server& server, HostState& state);
+/// Access rules of the tenant listener. Requests there are never local, whatever headers they carry.
+void registerTenantAuth(http::Server& server, HostState& state);
 void registerDirectAuth(http::Server& srv, HostState& state);
 void expireAuthFailures(HostState& state);
 void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state);

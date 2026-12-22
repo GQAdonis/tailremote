@@ -227,7 +227,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const std::string skippedVer = hostLocal ? skippedUpdateVersion() : std::string{};
         const auto updateSnap = updaterMgr.snapshot();
 
-        std::string netAuthority;
+        std::string netUrl;
         std::string netError;
         std::string sessionErr;
         std::string sessionErrCode;
@@ -245,7 +245,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::vector<SessionRow> sessionRows;
         {
             std::lock_guard lock(mutex);
-            netAuthority = net.authority;
+            netUrl = net.url();
             netError = net.error;
             sessionRows.reserve(sessions.size());
             for (const auto& [sid, active] : sessions) {
@@ -281,7 +281,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         payload.set("name", deviceName())
                .set("platform", "windows")
                .set("deviceType", deviceType())
-               .set("url", netAuthority.empty() ? std::string() : "https://" + netAuthority)
+               .set("url", netUrl)
                .set("screenRecording", !outputs.empty())
                .set("accessibility", true);
         auto codecs = payload.addArr("codecs");

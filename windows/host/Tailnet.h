@@ -1,5 +1,6 @@
 #pragma once
 #include "Json.h"
+#include "TailnetTenant.h"
 #include "WakeOnLAN.h"
 #include <cstdint>
 #include <functional>
@@ -239,7 +240,9 @@ inline std::string resolvePeerDisplayName(
 }
 
 bool isTailscaleInstalled();
-bool tailscale(std::wstring args, std::string& out, std::string& err, TailnetErrKind* kindOut = nullptr);
+/// `captureErrors` adds the command's error text to `out`; leave it off when `out` is parsed as JSON.
+bool tailscale(std::wstring args, std::string& out, std::string& err, TailnetErrKind* kindOut = nullptr,
+               bool captureErrors = false);
 struct TailnetPeer {
     std::string id, name, hostName, dns, os, curAddr, relay, url, deviceType, lastSeen;
     bool online = true;
@@ -254,9 +257,12 @@ struct TailnetPeer {
 };
 struct Tailnet {
     std::string authority, ip, error;
+    TailnetScheme scheme = TailnetScheme::Https;
     std::vector<std::string> selfIps;
     std::vector<std::string> certDomains;
     std::vector<TailnetPeer> peers;
+    /// The address to share, or empty while TailRemote is not reachable on the tailnet.
+    std::string url() const { return authority.empty() ? std::string() : urlPrefix(scheme) + authority; }
 };
 struct TailnetResult {
     Tailnet net;
@@ -265,10 +271,12 @@ struct TailnetResult {
     bool ok() const { return errKind == TailnetErrKind::None; }
 };
 TailnetResult readTailnet();
+/// Reads the output of `tailscale status --json`.
+TailnetResult parseTailnetStatus(std::string_view json);
 std::vector<TailnetPeer> availableDesktops(
     const std::vector<TailnetPeer>& peers,
     std::function<void(const std::vector<TailnetPeer>&)> onPartial = nullptr);
-bool reverseActive(const std::string& dns, bool switchDirection);
+bool reverseActive(const std::string& peerUrl, bool switchDirection);
 std::string deviceName();
 std::string deviceType();
 bool launchAtLogin();
@@ -278,36 +286,80 @@ std::string skippedUpdateVersion();
 bool saveSettings(JsonVal, std::string* err = nullptr);
 bool configureServe(const Tailnet&, std::string& err, TailnetErrKind* kindOut = nullptr);
 
+inline bool failServe(std::string& err, TailnetErrKind* kindOut, const char* message,
+                      TailnetErrKind kind = TailnetErrKind::Fatal) {
+    if (kindOut) *kindOut = kind;
+    err = message;
+    return false;
+}
+
 template <class RunTailscale>
-inline bool configureServeWith(const Tailnet& net, std::string& err, TailnetErrKind* kindOut, RunTailscale&& runTailscale) {
-    if (kindOut) *kindOut = TailnetErrKind::None;
+inline bool readServeConfigWith(JsonDoc& config, std::string& err, TailnetErrKind* kindOut, RunTailscale& runTailscale) {
     std::string raw;
     if (!runTailscale(L"serve status --json", raw, err, kindOut)) return false;
-    auto configDoc = JsonDoc::parse(raw);
-    if (!configDoc.isObject()) {
-        if (kindOut) *kindOut = TailnetErrKind::Transient;
-        err = "Invalid Tailscale Serve status";
-        return false;
+    config = JsonDoc::parse(raw);
+    return config.isObject() || failServe(err, kindOut, "Invalid Tailscale Serve status", TailnetErrKind::Transient);
+}
+
+/// Shares TailRemote over HTTP on a tailnet without certificates.
+template <class RunTailscale>
+inline bool publishTenantRouteWith(std::string& err, TailnetErrKind* kindOut, RunTailscale& runTailscale) {
+    JsonDoc config;
+    std::string output;
+    if (!readServeConfigWith(config, err, kindOut, runTailscale)) return false;
+    auto state = evaluateTenantRoute(config.root());
+    if (state == TenantRouteState::Ready) return true;
+    if (const char* problem = tenantRouteProblem(state)) return failServe(err, kindOut, problem);
+    if (state != TenantRouteState::Missing) {
+        const wchar_t* removal = state == TenantRouteState::ReplaceHttps ? kRemoveHttpsRoute : kRemoveTcpRoute;
+        if (!runTailscale(removal, output, err, kindOut)) return false;
     }
-    auto failFatal = [&](const char* msg) {
-        if (kindOut) *kindOut = TailnetErrKind::Fatal;
-        err = msg;
-        return false;
-    };
-    switch (evaluateServeConfig(configDoc.root(), net.authority)) {
+    if (!runTailscale(kPublishTenantRoute, output, err, kindOut)) {
+        return isUnknownProxyProtocolFlag(output) && failServe(err, kindOut, kUpdateTailscaleMessage);
+    }
+
+    // A Tailscale service older than its command-line tool drops the PROXY setting without an error.
+    if (!readServeConfigWith(config, err, kindOut, runTailscale)) return false;
+    state = evaluateTenantRoute(config.root());
+    if (state == TenantRouteState::Ready) return true;
+    if (const char* problem = tenantRouteProblem(state)) return failServe(err, kindOut, problem);
+    if (state != TenantRouteState::ReplaceTcp) {
+        return failServe(err, kindOut, "Tailscale did not publish TailRemote.", TailnetErrKind::Transient);
+    }
+    if (!runTailscale(kRemoveTcpRoute, output, err, kindOut)) return false;
+    return failServe(err, kindOut, kUpdateTailscaleMessage);
+}
+
+/// Shares TailRemote over HTTPS, first removing its own HTTP route, which HTTPS replaces.
+template <class RunTailscale>
+inline bool publishHttpsRouteWith(const Tailnet& net, std::string& err, TailnetErrKind* kindOut, RunTailscale& runTailscale) {
+    JsonDoc config;
+    std::string ignored;
+    if (!readServeConfigWith(config, err, kindOut, runTailscale)) return false;
+    if (hasOwnTenantRoute(config.root())) {
+        if (!runTailscale(kRemoveTcpRoute, ignored, err, kindOut) ||
+            !readServeConfigWith(config, err, kindOut, runTailscale)) return false;
+    }
+    switch (evaluateServeConfig(config.root(), net.authority)) {
         case ServeRouteState::AlreadyConfigured:
             return true;
         case ServeRouteState::PublicFunnel:
-            return failFatal("Port 7443 has public Funnel access enabled");
+            return failServe(err, kindOut, "Port 7443 has public Funnel access enabled");
         case ServeRouteState::Conflict:
-            return failFatal("Tailscale port 7443 already serves a different application.");
+            return failServe(err, kindOut, "Tailscale port 7443 already serves a different application.");
         case ServeRouteState::NeedsConfigure:
             break;
     }
     if (net.certDomains.empty())
-        return failFatal("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
-    std::string ignored;
+        return failServe(err, kindOut, "Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
     return runTailscale(L"serve --bg --https=7443 http://127.0.0.1:17581", ignored, err, kindOut);
+}
+
+template <class RunTailscale>
+inline bool configureServeWith(const Tailnet& net, std::string& err, TailnetErrKind* kindOut, RunTailscale&& runTailscale) {
+    if (kindOut) *kindOut = TailnetErrKind::None;
+    return net.scheme == TailnetScheme::Http ? publishTenantRouteWith(err, kindOut, runTailscale)
+                                             : publishHttpsRouteWith(net, err, kindOut, runTailscale);
 }
 
 std::wstring executableDirectory();

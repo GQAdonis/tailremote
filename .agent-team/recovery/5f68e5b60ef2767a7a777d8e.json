@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "files": [
+    {
+      "file": ".claude/agents/product-manager.md",
+      "before": null,
+      "afterSha256": "4fe100e6ced5b2a4eac5f2d1bfde1e9dd09f607577f5e68191dd1810ddc48684"
+    },
+    {
+      "file": ".claude/agents/tailnet-engineer.md",
+      "before": null,
+      "afterSha256": "4414c6530aaac5cd8ae031b95712e72fcaf57d6b94223cfcc3cfbf1d7a0d0ed1"
+    },
+    {
+      "file": ".claude/agents/ui-ux-designer.md",
+      "before": null,
+      "afterSha256": "5cb57f06e49069a2951ed0400d5f3821a70c4b762626baf8a3930dbeaf813035"
+    },
+    {
+      "file": ".agent-team/tailremote-core/team.json",
+      "before": null,
+      "afterSha256": "98b0ad3d5f604c5b006010cd408cbcc8341c076d4ed414710a16d85c67933537"
+    },
+    {
+      "file": "AGENTS.md",
+      "before": null,
+      "afterSha256": "426cc1ffff0b89cd7048b89afe30abeff4c01f0a0e1e3cb3ba941ff4b4f41a69"
+    },
+    {
+      "file": "CLAUDE.md",
+      "before": null,
+      "afterSha256": "426cc1ffff0b89cd7048b89afe30abeff4c01f0a0e1e3cb3ba941ff4b4f41a69"
+    },
+    {
+      "file": ".agent-team/project-routing.json",
+      "before": null,
+      "afterSha256": "5e8554b6c5be268d01a9d32a7343283a379cff7ca0f7410e6ebef8c2f53b52b2"
+    }
+  ]
+}

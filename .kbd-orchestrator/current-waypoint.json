@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "5",
+  "phase": "headscale-tenant-integration",
+  "previousPhase": null,
+  "change": null,
+  "status": "assessment_ready",
+  "currentTask": "run kbd-assess for headscale-tenant-integration",
+  "nextPendingChange": null,
+  "sourceTool": "unknown",
+  "exactNextCommand": "/kbd-assess headscale-tenant-integration",
+  "parentPhase": null,
+  "childPhases": [],
+  "childPointer": null,
+  "path": [
+    "headscale-tenant-integration"
+  ],
+  "completionMetric": "implementation",
+  "implementationCompleted": 0,
+  "implementationTotal": 0,
+  "certificationStatus": "NOT_TRACKED",
+  "publicationStatus": "NOT_TRACKED",
+  "planRevision": 1,
+  "revision": 0,
+  "updatedAt": "2026-12-22T02:52:07Z"
+}

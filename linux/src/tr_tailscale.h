@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tr_tailnet_tenant.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -33,8 +35,9 @@ typedef struct {
     char dns[256];          /* MagicDNS name without trailing dot */
     char ipv4[64];          /* Primary Tailscale IPv4 (100.x.y.z) */
     char ipv6[64];          /* Primary Tailscale IPv6 (fd7a:...) */
-    char authority[280];    /* "<dns>:7443" */
-    char url[300];          /* "https://<dns>:7443" */
+    tr_tailnet_scheme_t scheme;
+    char authority[280];    /* "<dns>:7443", or "<ipv4>:7443" on a tailnet without certificates */
+    char url[300];          /* "https://<dns>:7443", or "http://<ipv4>:7443" */
     char error[256];
     tr_ts_peer_t peers[TR_TS_MAX_PEERS];
     size_t peer_count;
@@ -47,12 +50,27 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port);
 
 int64_t tr_parse_rfc3339_utc(const char *s);
 
-/* Expose http://127.0.0.1:<local_port> on https://<magicdns>:<https_port> via `tailscale serve`. */
+/* Address of TailRemote on a peer, using the scheme of this tailnet; empty if it has none. */
+void tr_tailscale_peer_url(const tr_ts_status_t *st, const tr_ts_peer_t *peer, uint16_t port,
+                           char *out, size_t cap);
+
+/* Expose http://127.0.0.1:<local_port> on https://<magicdns>:<https_port> via `tailscale serve`.
+ * Removes TailRemote's own tenant route from that port first. */
 int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err_out, size_t err_cap);
 
 /* Tear down `tailscale serve` for <https_port>. */
 int tr_tailscale_serve_stop(uint16_t https_port);
 bool tr_tailscale_serve_is_active(uint16_t https_port);
+
+/* Forward tailnet port <public_port> to the tenant listener, for a tailnet without certificates.
+ * Leaves other applications' routes alone and reports them. <https_local_port> identifies
+ * TailRemote's own HTTPS route, which this one replaces. */
+int tr_tailscale_tenant_start(uint16_t public_port, uint16_t https_local_port,
+                              char *err_out, size_t err_cap);
+
+/* Remove the tenant route if TailRemote owns it. */
+int tr_tailscale_tenant_stop(uint16_t public_port);
+bool tr_tailscale_tenant_is_active(uint16_t public_port);
 
 /* Look up peer network path ("direct" or "relay:<region>") for an IPv4/IPv6 peer IP. */
 bool tr_tailscale_peer_network_path(const tr_ts_status_t *st, const char *peer_ip,
