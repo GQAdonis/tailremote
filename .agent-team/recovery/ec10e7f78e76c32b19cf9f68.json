@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "files": [
+    {
+      "file": ".opencode/agents/product-manager.md",
+      "before": null,
+      "afterSha256": "711263149069d21dd4c43a6adff29ce3b83a25eec2e96053f0bb5180f2c97a7d"
+    },
+    {
+      "file": ".agent-team/project-routing.json",
+      "before": "{\n  \"schemaVersion\": 1,\n  \"activeTeam\": \"tailremote-core\",\n  \"manifest\": \".agent-team/tailremote-core/team.json\",\n  \"target\": \"codex\",\n  \"nativeDefinitions\": [\n    \".codex/agents/product_manager.toml\",\n    \".codex/agents/tailnet_engineer.toml\",\n    \".codex/agents/ui_ux_designer.toml\"\n  ],\n  \"instructionFiles\": [\n    \"AGENTS.md\",\n    \"CLAUDE.md\"\n  ],\n  \"delegation\": \"native-definitions\",\n  \"limitations\": [\n    \"Native definition presence is not live invocation evidence. The active harness owns permissions, models, concurrency and delegation.\",\n    \"When delegation is unavailable, use selected role instructions sequentially and report it; builder-context review is not independent.\",\n    \"Zed external ACP agents use their native configuration; Zed parallel threads are not an automatic delegation API.\"\n  ]\n}\n",
+      "afterSha256": "cf40c3c47c34080e4f16e957726d9a20b9e7f341cbe32782446bffb95d00cff2"
+    }
+  ]
+}

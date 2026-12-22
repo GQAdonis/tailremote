@@ -1,0 +1,5 @@
+{
+  "name": "tailremote-core",
+  "version": "1.0.0",
+  "description": "Make this version of TailRemote work on a Tailscale tailnet or on the owner's multi-tenant Headscale fork, with clear product direction and a designed viewer and host UI, while keeping the native host sub-megabyte."
+}

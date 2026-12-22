@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "files": [
+    {
+      "file": ".opencode/agents/product-manager.md",
+      "before": null,
+      "afterSha256": "147d117c1e87e22185d569fd1ca4e97d172531435ebf867ee6c23fdd669730ce"
+    },
+    {
+      "file": ".opencode/agents/tailnet-engineer.md",
+      "before": null,
+      "afterSha256": "3d951d7db367e67a484fa6ed56080465fd3ee8dafbe92cc365c509fc8463de8c"
+    },
+    {
+      "file": ".opencode/agents/ui-ux-designer.md",
+      "before": null,
+      "afterSha256": "9617274fcbc667a140ea92f13303651d0ae80f872cdcdc97c0f6121ca22b7e64"
+    },
+    {
+      "file": ".agent-team/project-routing.json",
+      "before": "{\n  \"schemaVersion\": 1,\n  \"activeTeam\": \"tailremote-core\",\n  \"manifest\": \".agent-team/tailremote-core/team.json\",\n  \"target\": \"codex\",\n  \"nativeDefinitions\": [\n    \".codex/agents/product_manager.toml\",\n    \".codex/agents/tailnet_engineer.toml\",\n    \".codex/agents/ui_ux_designer.toml\"\n  ],\n  \"instructionFiles\": [\n    \"AGENTS.md\",\n    \"CLAUDE.md\"\n  ],\n  \"delegation\": \"native-definitions\",\n  \"limitations\": [\n    \"Native definition presence is not live invocation evidence. The active harness owns permissions, models, concurrency and delegation.\",\n    \"When delegation is unavailable, use selected role instructions sequentially and report it; builder-context review is not independent.\",\n    \"Zed external ACP agents use their native configuration; Zed parallel threads are not an automatic delegation API.\"\n  ]\n}\n",
+      "afterSha256": "cf40c3c47c34080e4f16e957726d9a20b9e7f341cbe32782446bffb95d00cff2"
+    }
+  ]
+}

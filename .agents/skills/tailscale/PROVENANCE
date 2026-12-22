@@ -1,0 +1,4 @@
+source: https://github.com/tailscale/tailscale-skill
+commit: 4f05d353efc56962546aa26ccc59bb08ca699ad1
+license: BSD-3-Clause
+installed: 2026-12-21
