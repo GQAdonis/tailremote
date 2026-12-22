@@ -3,7 +3,8 @@ import Foundation
 import os
 import Security
 
-/// TailRemote receives HTTPS signaling through a private Tailscale Serve route.
+/// TailRemote receives signaling through a private Tailscale Serve route: HTTPS where the tailnet offers
+/// certificates, otherwise HTTP on tailnets that are not Tailscale's own (see TSAccessTenant.swift).
 /// The media socket is negotiated separately using the host's tailnet address.
 struct TSAccess: Sendable {
     static let localPort: UInt16 = 17581
@@ -42,6 +43,7 @@ struct TSAccess: Sendable {
     }
 
     struct ValidatedStatus: Sendable {
+        let scheme: TailnetScheme
         let url: URL
         let host: String
         let addresses: [String]
@@ -60,8 +62,14 @@ struct TSAccess: Sendable {
         (error as? AccessError)?.preservesRemoteOrigin == true
     }
 
-    static func connect() async throws -> TSAccess {
-        try await Task.detached(priority: .utility) { try configure() }.value
+    /// `prepareHTTP` runs before an HTTP route is published, so the route never leads to a closed port.
+    static func connect(prepareHTTP: @Sendable () async throws -> Void = {}) async throws -> TSAccess {
+        let (cli, validated) = try await Task.detached(priority: .utility) {
+            let cli = try executable()
+            return (cli, try readStatus(cli: cli))
+        }.value
+        if validated.scheme == .http { try await prepareHTTP() }
+        return try await Task.detached(priority: .utility) { try publish(validated, cli: cli) }.value
     }
 
     /// Connects to Tailscale with a single-retry grace window for transient failures
@@ -113,8 +121,9 @@ struct TSAccess: Sendable {
         let CurAddr: String?
         let Relay: String?
         let LastSeen: String?
+        let scheme: TailnetScheme
 
-        init?(dictionary dict: [String: Any]) {
+        init?(dictionary dict: [String: Any], scheme: TailnetScheme = .https) {
             guard let id = dict["ID"] as? String,
                   let dns = dict["DNSName"] as? String,
                   let os = dict["OS"] as? String,
@@ -129,11 +138,20 @@ struct TSAccess: Sendable {
             self.CurAddr = dict["CurAddr"] as? String
             self.Relay = dict["Relay"] as? String
             self.LastSeen = dict["LastSeen"] as? String
+            self.scheme = scheme
         }
 
+        /// DNSName without the trailing dot.
+        var dnsName: String { DNSName.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+
         var url: URL? {
-            let host = DNSName.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return host.isEmpty ? nil : URL(string: "https://\(host):\(TSAccess.remotePort)")
+            switch scheme {
+            case .https:
+                return dnsName.isEmpty ? nil : URL(string: "https://\(dnsName):\(TSAccess.remotePort)")
+            case .http:
+                return TailnetAddress.urlHost(from: TailscaleIPs ?? [])
+                    .flatMap { URL(string: "http://\($0):\(TSAccess.remotePort)") }
+            }
         }
 
         var networkPath: String? {
@@ -164,6 +182,7 @@ struct TSAccess: Sendable {
         let `Self`: Node?
         let Peer: [String: Node]?
         let CertDomains: [String]?
+        let scheme: TailnetScheme
 
         init(data: Data) throws {
             let dict = try JSONObject.decode(data)
@@ -172,17 +191,24 @@ struct TSAccess: Sendable {
             }
             self.BackendState = backendState
             self.TUN = JSONObject.bool(dict, "TUN")
-            self.`Self` = (dict["Self"] as? [String: Any]).flatMap(Node.init(dictionary:))
+            let certDomains = dict["CertDomains"] as? [String]
+            // Certificates are a tailnet-wide setting, so peers use the same scheme as this device.
+            let scheme = TailnetScheme(
+                magicDNSSuffix: (dict["CurrentTailnet"] as? [String: Any])?["MagicDNSSuffix"] as? String,
+                certDomains: certDomains ?? []
+            )
+            self.CertDomains = certDomains
+            self.scheme = scheme
+            self.`Self` = (dict["Self"] as? [String: Any]).flatMap { Node(dictionary: $0, scheme: scheme) }
             if let rawPeers = dict["Peer"] as? [String: Any] {
                 var parsed: [String: Node] = [:]
                 for (k, v) in rawPeers {
-                    if let obj = v as? [String: Any], let node = Node(dictionary: obj) { parsed[k] = node }
+                    if let obj = v as? [String: Any], let node = Node(dictionary: obj, scheme: scheme) { parsed[k] = node }
                 }
                 self.Peer = parsed
             } else {
                 self.Peer = nil
             }
-            self.CertDomains = dict["CertDomains"] as? [String]
         }
     }
 
@@ -425,16 +451,19 @@ struct TSAccess: Sendable {
         }
         guard let node = state.Self, let addresses = node.TailscaleIPs,
               !addresses.isEmpty, let url = node.url, let host = url.host else {
-            throw AccessError("A Tailscale address and DNS name are required for HTTPS.")
+            throw AccessError(state.scheme == .http
+                ? "Tailscale address unavailable."
+                : "A Tailscale address and DNS name are required for HTTPS.")
         }
         guard node.Online || allowOfflineSelf else {
             throw AccessError.reconnecting
         }
         let certDomains = state.CertDomains ?? []
-        if node.Online && certDomains.isEmpty {
+        if state.scheme == .https && node.Online && certDomains.isEmpty {
             throw AccessError("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).")
         }
         return ValidatedStatus(
+            scheme: state.scheme,
             url: url,
             host: host,
             addresses: addresses,
@@ -449,7 +478,7 @@ struct TSAccess: Sendable {
         case needsConfigure
     }
 
-    private static func isOwnServeWebEntry(_ value: Any, localPort: UInt16) -> Bool {
+    static func isOwnServeWebEntry(_ value: Any, localPort: UInt16) -> Bool {
         guard let webEntry = value as? [String: Any],
               let handlers = webEntry["Handlers"] as? [String: Any],
               handlers.count == 1,
@@ -518,14 +547,29 @@ struct TSAccess: Sendable {
         return .needsConfigure
     }
 
-    private static func configure() throws -> TSAccess {
-        try configure(cli: executable())
+    static func configure(cli: String) throws -> TSAccess {
+        try publish(readStatus(cli: cli), cli: cli)
     }
 
-    static func configure(cli: String) throws -> TSAccess {
-        let validated = try validateStatus(data: run(cli, ["status", "--json"]), allowOfflineSelf: true)
+    private static func readStatus(cli: String) throws -> ValidatedStatus {
+        try validateStatus(data: run(cli, ["status", "--json"]), allowOfflineSelf: true)
+    }
+
+    static func readServeConfig(cli: String) throws -> [String: Any] {
+        try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+    }
+
+    private static func publish(_ validated: ValidatedStatus, cli: String) throws -> TSAccess {
+        switch validated.scheme {
+        case .https: try publishHTTPS(validated, cli: cli)
+        case .http: try publishHTTP(online: validated.online, cli: cli)
+        }
+        return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers, online: validated.online)
+    }
+
+    private static func publishHTTPS(_ validated: ValidatedStatus, cli: String) throws {
         let authority = "\(validated.host):\(remotePort)"
-        let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
+        let config = try removingOwnHTTPRoute(from: readServeConfig(cli: cli), online: validated.online, cli: cli)
         if try evaluateServeConfig(config, authority: authority) == .needsConfigure {
             guard validated.online else {
                 throw AccessError.reconnectingUnconfigured
@@ -536,10 +580,9 @@ struct TSAccess: Sendable {
                 preservesRemoteOriginOnFailure: false
             )
         }
-        return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers, online: validated.online)
     }
 
-    private static func run(
+    static func run(
         _ executable: String,
         _ arguments: [String],
         preservesRemoteOriginOnFailure: Bool = true

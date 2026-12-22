@@ -87,13 +87,16 @@ actor HostHTTPServer {
     typealias TailscaleProxyVerifier = @Sendable (_ clientIP: String, _ clientPort: UInt16, _ serverPort: UInt16) -> Bool
 
     private let listener: TailHTTPServer
-    private let pacer: HTTPTransferPacer
+    let pacer: HTTPTransferPacer
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
     private let directAdvertiser = DirectNetworkAdvertiser()
     var directConfig = DirectNetworkConfig()
     private var directBoundPort: UInt16 = 0
     private var directGeneration: UInt64 = 0
+    var tenantListener: TailHTTPServer?
+    var tenantTask: Task<Void, Never>?
+    let tenantPort: UInt16
     var authFailures: [String: [Date]] = [:]
 
     private let webRoot: URL
@@ -101,12 +104,12 @@ actor HostHTTPServer {
     private let createUpload: UploadCreator
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
-    private let tailscaleProxyVerifier: TailscaleProxyVerifier
+    let tailscaleProxyVerifier: TailscaleProxyVerifier
     nonisolated let localKey: String
     private let localKeyURL: URL?
     private var persistedLocalKey = false
-    private var remoteOrigin: String?
-    private var remoteAvailable = false
+    private(set) var remoteOrigin: String?
+    private(set) var remoteAvailable = false
 
     /// Thread-safe lazily-cached 180×180 PNG rendered once from `TailRemote.icns` in the app bundle.
     static let cachedAppleTouchIconPNG: Data? = {
@@ -148,6 +151,7 @@ actor HostHTTPServer {
     init(
         webRoot: URL,
         port: UInt16 = TSAccess.localPort,
+        tenantPort: UInt16 = TSAccess.tenantPort,
         handler: @escaping Handler,
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
@@ -160,6 +164,7 @@ actor HostHTTPServer {
         localKeyURL: URL? = nil
     ) {
         self.pacer = pacer
+        self.tenantPort = tenantPort
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
         self.webRoot = webRoot
         self.handler = handler
@@ -171,10 +176,11 @@ actor HostHTTPServer {
         self.localKeyURL = localKeyURL
     }
 
-    func setRemoteURL(_ url: URL?) {
+    func setRemoteURL(_ url: URL?) async {
         remoteOrigin = url?.absoluteString
         remoteAvailable = url != nil
         syncAdvertiser()
+        if url?.scheme == "https" { await stopTenantListener() }
     }
 
     func markRemoteUnavailable() {
@@ -202,6 +208,7 @@ actor HostHTTPServer {
         remoteOrigin = nil
         remoteAvailable = false
         await stopDirect()
+        await stopTenantListener()
         await listener.stop()
         if persistedLocalKey, let localKeyURL {
             LocalKeyStore.remove(at: localKeyURL, matching: localKey)
@@ -327,20 +334,24 @@ actor HostHTTPServer {
             return .error("Unknown host.", status: 403)
         }
         if !local && !remoteAvailable {
-            if request.path.hasPrefix("/api/") && request.method != "GET",
-               !originMatches(headers["origin"], expected: origin) {
-                return .error("Open this action from TailRemote.", status: 403)
-            }
-            return .error(
-                TSAccess.AccessError.reconnecting.errorDescription ?? "Tailscale is reconnecting...",
-                status: 503,
-                extraHeaders: ["Retry-After": "5"]
-            )
+            return remoteUnavailableResponse(to: request, origin: origin)
         }
 
         let clientIP = headers["x-forwarded-for"]?.split(separator: ",").last?
             .trimmingCharacters(in: .whitespaces)
         return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP, hostHeader: host)
+    }
+
+    func remoteUnavailableResponse(to request: HTTPRequest, origin: String) -> HostResponse {
+        if request.path.hasPrefix("/api/") && request.method != "GET",
+           !originMatches(request.headers["origin"], expected: origin) {
+            return .error("Open this action from TailRemote.", status: 403)
+        }
+        return .error(
+            TSAccess.AccessError.reconnecting.errorDescription ?? "Tailscale is reconnecting...",
+            status: 503,
+            extraHeaders: ["Retry-After": "5"]
+        )
     }
 
     func originMatches(_ actual: String?, expected: String) -> Bool {

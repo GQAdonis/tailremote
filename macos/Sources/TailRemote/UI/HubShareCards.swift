@@ -368,8 +368,10 @@ final class TailscaleShareCard {
         deviceNameLabel.stringValue = state.deviceName
         if let error = state.networkError {
             let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
+            let updateRequired = error == TSAccess.AccessError.updateRequired.errorDescription
             subtitleLabel.stringValue = httpsRequired
                 ? lang.t("tailscale.httpsRequired")
+                : updateRequired ? lang.t("tailscale.updateRequired")
                 : (tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : error))
             subtitleLabel.textColor = .systemOrange
         } else if state.remoteURL != nil {

@@ -91,6 +91,8 @@ struct HTTPRequest: Sendable {
     let headers: [String: String]
     let clientIP: String
     let clientPort: UInt16
+    /// The viewer's tailnet address stated by Tailscale; set only on listeners with a `ProxyProtocolPolicy`.
+    let proxiedClientIP: String?
     let contentLength: Int?
     fileprivate let connection: TailHTTPConnection
 
@@ -161,6 +163,7 @@ actor TailHTTPServer {
     private let reuse: Bool
     private let timeout: TimeInterval
     private let pacer: HTTPTransferPacer
+    private let proxyPolicy: ProxyProtocolPolicy?
     private var listener: NWListener?
     private var startup: Result<Void, Error>?
     private var waiters: [CheckedContinuation<Void, Error>] = []
@@ -171,8 +174,12 @@ actor TailHTTPServer {
     private var transfers: [UUID: Task<Void, Never>] = [:]
     private(set) var listeningPort: UInt16?
 
-    init(host: String, port: UInt16, reuse: Bool = false, timeout: TimeInterval = 300, pacer: HTTPTransferPacer = .shared) {
+    init(
+        host: String, port: UInt16, reuse: Bool = false, timeout: TimeInterval = 300,
+        pacer: HTTPTransferPacer = .shared, proxyPolicy: ProxyProtocolPolicy? = nil
+    ) {
         self.host = host; self.port = port; self.reuse = reuse; self.timeout = timeout; self.pacer = pacer
+        self.proxyPolicy = proxyPolicy
     }
     func waitUntilListening() async throws {
         if let startup { return try startup.get() }
@@ -236,8 +243,12 @@ actor TailHTTPServer {
         connections[id] = connection
         let queue = DispatchQueue(label: "TailRemote.TailHTTPConnection", qos: .userInitiated)
         connection.start(queue: queue)
+        let serverPort = listener?.port?.rawValue ?? 0
         transfers[id] = Task {
-            await TailHTTPConnection(connection, queue: queue, timeout: timeout, pacer: pacer).serve(handler)
+            await TailHTTPConnection(
+                connection, queue: queue, timeout: timeout, pacer: pacer,
+                proxyPolicy: proxyPolicy, serverPort: serverPort
+            ).serve(handler)
             self.finished(id)
         }
     }
@@ -270,6 +281,11 @@ final class TailHTTPConnection: @unchecked Sendable {
     private let timeout: TimeInterval
     private let pacer: HTTPTransferPacer
     private let timer: DispatchSourceTimer
+    private let proxyPolicy: ProxyProtocolPolicy?
+    private let serverPort: UInt16
+    private var proxiedClientIP: String?
+    /// Limits several reads together, so a slow sender cannot extend it byte by byte.
+    private var readDeadline: DispatchTime?
     private var buffer = Data()
     private var eof = false
     private var remaining = 0
@@ -280,17 +296,23 @@ final class TailHTTPConnection: @unchecked Sendable {
     private var expectContinue = false
     struct FramingError: Error { let status: Int }
 
-    init(_ connection: NWConnection, queue: DispatchQueue, timeout: TimeInterval, pacer: HTTPTransferPacer = .shared) {
+    init(
+        _ connection: NWConnection, queue: DispatchQueue, timeout: TimeInterval, pacer: HTTPTransferPacer = .shared,
+        proxyPolicy: ProxyProtocolPolicy? = nil, serverPort: UInt16 = 0
+    ) {
         self.connection = connection
         self.timeout = timeout
         self.pacer = pacer
+        self.proxyPolicy = proxyPolicy
+        self.serverPort = serverPort
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.setEventHandler { connection.cancel() }
         timer.activate()
     }
     private func receive() async throws {
         guard !eof else { throw FramingError(status: 400) }
-        if timeout > 0 { timer.schedule(deadline: .now() + timeout) }
+        if let readDeadline { timer.schedule(deadline: readDeadline) }
+        else if timeout > 0 { timer.schedule(deadline: .now() + timeout) }
         let (data, complete): (Data?, Bool) = try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
                 self.timer.schedule(deadline: .distantFuture)
@@ -333,6 +355,25 @@ final class TailHTTPConnection: @unchecked Sendable {
             guard buffer.count < limit else { throw FramingError(status: status) }
             try await receive()
         }
+    }
+    private var peer: (ip: String, port: UInt16) {
+        guard case .hostPort(let host, let port) = connection.endpoint else { return ("unknown", 0) }
+        return ("\(host)", port.rawValue)
+    }
+    /// Reads the PROXY line that must precede all HTTP bytes, then confirms that Tailscale opened the connection.
+    private func readProxiedClientIP(_ policy: ProxyProtocolPolicy) async throws -> String {
+        readDeadline = .now() + policy.headerTimeout
+        defer { readDeadline = nil }
+        let line = try await block(until: Self.crlf, limit: ProxyProtocolHeader.maxLength)
+        guard let header = ProxyProtocolHeader(line: line), TailnetAddress.contains(header.sourceIP) else {
+            throw FramingError(status: 400)
+        }
+        let (ip, port) = peer
+        let serverPort = self.serverPort
+        guard try await HTTPFileIO.run({ policy.verifyPeer(ip, port, serverPort) }) else {
+            throw FramingError(status: 403)
+        }
+        return header.sourceIP
     }
     private static func trimOWS(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> (Int, Int) {
         var s = start
@@ -430,15 +471,7 @@ final class TailHTTPConnection: @unchecked Sendable {
         let components = URLComponents(string: "http://localhost" + target)
         var query: [String: String] = [:]
         for item in components?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-        let ip: String
-        let clientPort: UInt16
-        if case .hostPort(let host, let port) = connection.endpoint {
-            ip = "\(host)"
-            clientPort = port.rawValue
-        } else {
-            ip = "unknown"
-            clientPort = 0
-        }
+        let (ip, clientPort) = peer
         return HTTPRequest(
             method: method,
             path: components?.path ?? target,
@@ -446,6 +479,7 @@ final class TailHTTPConnection: @unchecked Sendable {
             headers: headers,
             clientIP: ip,
             clientPort: clientPort,
+            proxiedClientIP: proxiedClientIP,
             contentLength: chunked ? nil : remaining,
             connection: self
         )
@@ -583,6 +617,11 @@ final class TailHTTPConnection: @unchecked Sendable {
     }
     func serve(_ handler: TailHTTPServer.Handler) async {
         defer { timer.cancel(); connection.cancel() }
+        if let proxyPolicy {
+            // The sender has not shown that it is Tailscale, so close without an HTTP response.
+            guard let clientIP = try? await readProxiedClientIP(proxyPolicy) else { return }
+            proxiedClientIP = clientIP
+        }
         while true {
             let request: HTTPRequest
             do {

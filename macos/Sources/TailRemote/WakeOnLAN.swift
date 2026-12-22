@@ -403,7 +403,7 @@ enum WakeOnLAN {
             for peer in updates {
                 guard let pri = peer.lan.first else { continue }
                 map[peer.id] = CachedPeerWOL(
-                    id: peer.id, name: peer.name, dns: peer.url?.host ?? "", hostName: peer.hostName, deviceType: peer.deviceType,
+                    id: peer.id, name: peer.name, dns: peer.dnsName, hostName: peer.hostName, deviceType: peer.deviceType,
                     mac: pri.mac, ip: pri.ip, broadcast: pri.broadcast, subnet: pri.subnet, lan: peer.lan, updatedAt: now
                 ).dictionary
             }
