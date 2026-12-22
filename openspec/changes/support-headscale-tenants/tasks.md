@@ -36,5 +36,28 @@ Implementation starts only after the owner approves this proposal. Tests are wri
 - [ ] 6.1 Build all three hosts, run their tests and check package sizes
 - [ ] 6.2 Run the tenant scenarios on real devices, including a phone
 - [ ] 6.3 Run the `.ts.net` scenarios on a Tailscale tailnet
-- [ ] 6.4 Record anything not exercised, including the move to HTTPS if no tenant has certificates
+- [x] 6.4 Record anything not exercised, including the move to HTTPS if no tenant has certificates
 - [x] 6.5 Independent security review of the tenant listener and PROXY line reader
+
+## 7. Results so far (2026-12-22)
+
+Tasks 6.1 to 6.3 stay open until the Windows and Linux hosts have run on real computers.
+
+Worked on real devices, with the macOS host:
+
+- Headscale tenant without certificates: controlled from a second Mac, and from an iPhone over Wi-Fi and over cellular
+- Tailscale tailnet with certificates: controlled from an iPhone at the usual `https://<name>:7443` address
+- Tailscale tailnet before certificates were enabled: nothing was published, over HTTP or HTTPS
+- Moving the running host from the tenant to the Tailscale tailnet and back: it changed address by itself, and closed the tenant listener once the HTTPS address was up
+
+Checked by automated tests only:
+
+- Windows host: built and tested in CI; the installer is 539,136 bytes
+- Linux host: built and tested in an Ubuntu 24.04 amd64 container; the stripped program is 523,736 bytes
+
+Not exercised:
+
+- Windows and Linux hosts on a real computer, and their panels on screen
+- The Linux packages and the ARM64 Linux build
+- A tenant that gains certificates
+- Tailscale's userspace networking mode, where a tailnet device may be able to reach port 17582 directly and claim another device's address (raised in review, not confirmed)
