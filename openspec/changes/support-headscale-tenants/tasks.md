@@ -16,20 +16,20 @@ Implementation starts only after the owner approves this proposal. Tests are wri
 
 ## 3. Windows host
 
-- [ ] 3.1 The same scheme choice and route handling in `Tailnet.cpp` and `Tailnet.h`
-- [ ] 3.2 Tenant listener and PROXY line reader in `TailHTTP.cpp`; address and origin checks in `HostAuth.cpp`; addresses and forced TLS in `Host.cpp`, `HostRoutes.cpp`, `Peer.cpp` and `WakeOnLAN.cpp`; the command-line status and the panel's `Model.h` and `PanelActions.cpp`
-- [ ] 3.3 Tests matching 2.5
+- [x] 3.1 The same scheme choice and route handling in `Tailnet.cpp` and `Tailnet.h`
+- [x] 3.2 Tenant listener and PROXY line reader in `TailHTTP.cpp`; address and origin checks in `HostAuth.cpp`; addresses and forced TLS in `Host.cpp`, `HostRoutes.cpp`, `Peer.cpp` and `WakeOnLAN.cpp`; the command-line status and the panel's `Model.h` and `PanelActions.cpp`
+- [x] 3.3 Tests matching 2.5
 
 ## 4. Linux host
 
-- [ ] 4.1 Read suffix and certificates, choose the scheme and handle the route in `tr_tailscale.c` and `tr_host.c`; on HTTP tailnets, read the existing Serve configuration and refuse conflicts and Funnel (new on Linux)
-- [ ] 4.2 Tenant listener and PROXY line reader in `tailhttp/`; address and origin checks in `tr_host_http.c`; peer addresses in `tr_host_peers.c`, `tr_host_offer.c`, `panel/tr_panel_peers.c` and `wol/tr_wol_relay.c`
-- [ ] 4.3 Tests matching 2.5
+- [x] 4.1 Read suffix and certificates, choose the scheme and handle the route in `tr_tailscale.c` and `tr_host.c`; on HTTP tailnets, read the existing Serve configuration and refuse conflicts and Funnel (new on Linux)
+- [x] 4.2 Tenant listener and PROXY line reader in `tailhttp/`; address and origin checks in `tr_host_http.c`; peer addresses in `tr_host_peers.c`, `tr_host_offer.c`, `panel/tr_panel_peers.c` and `wol/tr_wol_relay.c`
+- [x] 4.3 Tests matching 2.5
 
 ## 5. What users see
 
 - [ ] 5.1 Tenant-appropriate messages in the macOS, Windows and Linux panels, in every supported language; show the device name beside the number address
-- [ ] 5.2 Update `README.md`, `SECURITY.md` and `SKILL.md`: joining a tenant, HTTP inside the tailnet and its missing host verification, the clipboard and shortcut limits, and who can connect
+- [x] 5.2 Update `README.md`, `SECURITY.md` and `SKILL.md`: joining a tenant, HTTP inside the tailnet and its missing host verification, the clipboard and shortcut limits, and who can connect
 
 ## 6. Verify once, when everything above is complete
 
@@ -37,4 +37,4 @@ Implementation starts only after the owner approves this proposal. Tests are wri
 - [ ] 6.2 Run the tenant scenarios on real devices, including a phone
 - [ ] 6.3 Run the `.ts.net` scenarios on a Tailscale tailnet
 - [ ] 6.4 Record anything not exercised, including the move to HTTPS if no tenant has certificates
-- [ ] 6.5 Independent security review of the tenant listener and PROXY line reader
+- [x] 6.5 Independent security review of the tenant listener and PROXY line reader
